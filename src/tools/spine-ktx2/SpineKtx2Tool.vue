@@ -5,27 +5,25 @@ import { errorMessage } from '@/shared/format';
 import type { ViewerInput } from '@/shared/viewer/types';
 import AnimCard from './components/AnimCard.vue';
 import MemorySummary from './components/MemorySummary.vue';
+import TexturePanel from './components/TexturePanel.vue';
 import { buildViewerInput, previewBlocker } from './preview';
-import type { MaxSize, SpineAnim } from './types';
+import type { SpineAnim } from './types';
 import { useSpineKtx2 } from './useSpineKtx2';
 
 // El visor (pixi.js + Spine) solo se carga al abrirlo
 const AnimationViewer = defineAsyncComponent(() => import('@/shared/viewer/AnimationViewer.vue'));
 
-const { anims, maxSize, loaded, busy, error, progress, result, downloadNote, summary, load, convert, convertAll, download, reset } =
-  useSpineKtx2();
-
-const MAX_OPTIONS: { value: MaxSize; label: string }[] = [
-  { value: 2048, label: '2048 px (recomendado)' },
-  { value: 1024, label: '1024 px' },
-];
+const {
+  anims, settings, missing, convertedAlpha, loaded, busy, error, progress, result, downloadNote, summary,
+  load, convert, convertAll, download, reset,
+} = useSpineKtx2();
 
 const toConvert = computed(() => summary.value.toConvert);
 const convertLabel = computed(() =>
   toConvert.value ? `Convertir ${toConvert.value} ${toConvert.value === 1 ? 'imagen' : 'imágenes'}` : 'Nada que convertir',
 );
-// Una vez convertido, el tamaño máximo ya no se puede cambiar (el ZIP se hizo con ese tamaño)
-const maxLocked = computed(() => busy.value || summary.value.converted > 0);
+// No se convierte nada hasta elegir todas las opciones de Texture
+const convertBlocked = computed(() => (missing.value.length ? `Falta elegir: ${missing.value.join(', ')}` : null));
 const pct = computed(() => (progress.total ? Math.round((progress.done / progress.total) * 100) : 100));
 
 // Visor
@@ -38,7 +36,7 @@ async function openViewer(anim: SpineAnim) {
   viewerOpener = document.activeElement as HTMLElement | null;
   error.value = '';
   try {
-    viewerInput.value = await buildViewerInput(anim);
+    viewerInput.value = await buildViewerInput(anim, convertedAlpha());
   } catch (err) {
     error.value = errorMessage(err);
   }
@@ -74,7 +72,7 @@ watch(result, async (r) => {
 
       <section class="how panel" aria-label="Cómo funciona">
         <div><span class="n">Paso 1</span><b>Carga la carpeta</b><span>La que sale de Spine al exportar, con el .atlas, el .json y las imágenes.</span></div>
-        <div><span class="n">Paso 2</span><b>Pulsa Convertir</b><span>Las imágenes de más de 2048 px se reducen y se pasan a KTX2.</span></div>
+        <div><span class="n">Paso 2</span><b>Elige opciones y convierte</b><span>Elige las opciones de Texture y convierte. Las imágenes más grandes que Max size se reducen a la mitad hasta caber.</span></div>
         <div><span class="n">Paso 3</span><b>Descarga el ZIP</b><span>Envíalo al equipo de desarrollo. Ya trae el .atlas actualizado.</span></div>
       </section>
     </template>
@@ -84,20 +82,23 @@ watch(result, async (r) => {
     <section v-if="loaded" class="review" aria-label="Revisión">
       <MemorySummary :summary="summary" />
 
+      <TexturePanel v-model="settings" :disabled="busy" />
+
       <div class="toolbar">
-        <div class="option" role="radiogroup" aria-labelledby="max-label">
-          <span id="max-label">Tamaño máximo</span>
-          <div class="seg">
-            <label v-for="o in MAX_OPTIONS" :key="o.value">
-              <input v-model="maxSize" type="radio" name="max" :value="o.value" :disabled="maxLocked"><span>{{ o.label }}</span>
-            </label>
-          </div>
-        </div>
         <div class="option">
           <button class="linklike" type="button" :disabled="busy" @click="reset">Cargar otra carpeta</button>
-          <button class="btn primary big" type="button" :disabled="busy || toConvert === 0" @click="convertAll">{{ convertLabel }}</button>
+          <button
+            class="btn primary big"
+            type="button"
+            :disabled="busy || toConvert === 0 || !!convertBlocked"
+            :title="convertBlocked ?? undefined"
+            @click="convertAll"
+          >
+            {{ convertLabel }}
+          </button>
         </div>
       </div>
+      <p v-if="convertBlocked && toConvert" class="notice warn">{{ convertBlocked }}.</p>
 
       <div v-if="progress.visible" class="progress panel">
         <div class="status">
@@ -127,6 +128,7 @@ watch(result, async (r) => {
           :play-blocked="playBlocked(a)"
           :can-compare="canCompare(a)"
           :busy="busy"
+          :convert-blocked="convertBlocked"
           @play="openViewer(a)"
           @convert="convert(a)"
         />
@@ -136,8 +138,8 @@ watch(result, async (r) => {
     <AnimationViewer v-if="viewerInput" :input="viewerInput" @close="closeViewer" />
 
     <footer>
-      Codifica con Basis Universal (UASTC + Zstd, alfa premultiplicado), el mismo formato que usa el juego. Los archivos
-      .json de Spine se copian sin cambios.
+      Codifica con Basis Universal según las opciones de Texture. El .atlas se actualiza con los nombres .ktx2 y su "pma".
+      Los archivos .json de Spine se copian sin cambios.
     </footer>
   </div>
 </template>
@@ -152,17 +154,9 @@ watch(result, async (r) => {
 .how span { color: var(--muted); font-size: 14px; }
 .how .n { font-family: var(--font-mono); color: var(--accent); font-size: 12px; }
 
-.toolbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: flex-end; }
 .option { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .option > span { font-weight: 600; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
-.seg label { position: relative; }
-.seg input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
-.seg input:disabled { cursor: not-allowed; }
-.seg span { display: block; padding: 8px 14px; font-size: 14px; font-variant-numeric: tabular-nums; }
-.seg label + label span { border-left: 1px solid var(--line); }
-.seg input:checked + span { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
-.seg input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: -3px; }
 
 .anims { display: flex; flex-direction: column; gap: 14px; }
 

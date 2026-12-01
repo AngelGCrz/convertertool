@@ -99,6 +99,119 @@ export function halve(px: Uint8Array, w: number, h: number): Uint8Array {
   return out;
 }
 
+/** Deshace el premultiplicado en el sitio (los píxeles con alfa 0 quedan como están). */
+export function unpremultiply(px: Uint8Array): void {
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3]!;
+    if (a === 255 || a === 0) continue;
+    px[i] = Math.min(255, Math.round((px[i]! * 255) / a));
+    px[i + 1] = Math.min(255, Math.round((px[i + 1]! * 255) / a));
+    px[i + 2] = Math.min(255, Math.round((px[i + 2]! * 255) / a));
+  }
+}
+
+/**
+ * Reduce a la mitad con alfa sin premultiplicar: el color se promedia ponderado por el alfa,
+ * para que los píxeles transparentes no oscurezcan los bordes. Si los 4 son transparentes, media simple.
+ */
+export function halveStraight(px: Uint8Array, w: number, h: number): Uint8Array {
+  const nw = w / 2;
+  const nh = h / 2;
+  const out = new Uint8Array(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    const r0 = y * 2 * w * 4;
+    const r1 = (y * 2 + 1) * w * 4;
+    for (let x = 0; x < nw; x++) {
+      const idx = [r0 + x * 8, r0 + x * 8 + 4, r1 + x * 8, r1 + x * 8 + 4];
+      const o = (y * nw + x) * 4;
+      let sa = 0;
+      for (const i of idx) sa += px[i + 3]!;
+      for (let c = 0; c < 3; c++) {
+        let s = 0;
+        if (sa) {
+          for (const i of idx) s += px[i + c]! * px[i + 3]!;
+          out[o + c] = Math.round(s / sa);
+        } else {
+          for (const i of idx) s += px[i + c]!;
+          out[o + c] = (s + 2) >> 2;
+        }
+      }
+      out[o + 3] = (sa + 2) >> 2;
+    }
+  }
+  return out;
+}
+
+/** Pone a negro el color de los píxeles con alfa 0. */
+export function clearTransparent(px: Uint8Array): void {
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) px[i] = px[i + 1] = px[i + 2] = 0;
+  }
+}
+
+/**
+ * "Reduce border artifacts": da a cada píxel con alfa 0 el color medio de sus vecinos ya rellenos,
+ * avanzando desde los bordes hacia fuera (búsqueda en anchura). El alfa no cambia.
+ */
+export function bleedTransparent(px: Uint8Array, w: number, h: number): void {
+  const n = w * h;
+  const filled = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0;
+  let tail = 0;
+  for (let i = 0; i < n; i++) {
+    if (px[i * 4 + 3]! > 0) {
+      filled[i] = 1;
+      queue[tail++] = i;
+    }
+  }
+  if (tail === 0 || tail === n) return;
+  while (head < tail) {
+    const p = queue[head++]!;
+    const px0 = p % w;
+    const py0 = (p - px0) / w;
+    for (let d = 0; d < 4; d++) {
+      const qx = px0 + (d === 0 ? -1 : d === 1 ? 1 : 0);
+      const qy = py0 + (d === 2 ? -1 : d === 3 ? 1 : 0);
+      if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
+      const q = qy * w + qx;
+      if (filled[q]) continue;
+      let r = 0, g = 0, b = 0, k = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = qx + dx;
+          const ny = qy + dy;
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < w && ny < h && filled[ny * w + nx]) {
+            const j = (ny * w + nx) * 4;
+            r += px[j]!;
+            g += px[j + 1]!;
+            b += px[j + 2]!;
+            k++;
+          }
+        }
+      }
+      const o = q * 4;
+      px[o] = Math.round(r / k);
+      px[o + 1] = Math.round(g / k);
+      px[o + 2] = Math.round(b / k);
+      filled[q] = 1;
+      queue[tail++] = q;
+    }
+  }
+}
+
+/** Pone el alfa a 255. Devuelve true si la imagen tenía transparencia. */
+export function discardAlpha(px: Uint8Array): boolean {
+  let had = false;
+  for (let i = 3; i < px.length; i += 4) {
+    if (px[i] !== 255) {
+      had = true;
+      px[i] = 255;
+    }
+  }
+  return had;
+}
+
 /** Lee las medidas y genera una miniatura (data URL) de lado máximo `size`. */
 export async function probeImage(file: Blob, size = 112): Promise<{ w: number; h: number; thumb: string }> {
   const bmp = await createImageBitmap(file);

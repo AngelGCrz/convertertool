@@ -62,15 +62,28 @@ export function parseAtlas(atlas: FileEntry, text: string, entries: FileEntry[])
   return anim;
 }
 
-/** Cambia los nombres de página del .atlas respetando los saltos de línea originales. */
-export function rewriteAtlas(text: string, renamed: Map<string, string>): string {
-  return text
-    .split('\n')
-    .map((l) => {
-      const cr = l.endsWith('\r');
-      const clean = (cr ? l.slice(0, -1) : l).trim();
-      const next = renamed.get(clean);
-      return next !== undefined ? next + (cr ? '\r' : '') : l;
-    })
-    .join('\n');
+/**
+ * Cambia los nombres de página del .atlas respetando los saltos de línea originales.
+ * `pma` fija el "pma:" de cada página (por su nombre original): true lo escribe, false lo quita.
+ */
+export function rewriteAtlas(text: string, renamed: Map<string, string>, pma: Map<string, boolean> = new Map()): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    const cr = l.endsWith('\r') ? '\r' : '';
+    const clean = (cr ? l.slice(0, -1) : l).trim();
+    const next = renamed.get(clean);
+    out.push(next !== undefined ? next + cr : l);
+
+    const want = PAGE_LINE.test(clean) && !l.includes(':') ? pma.get(clean) : undefined;
+    if (want === undefined) continue;
+    // Campos de la página: líneas sin sangría con ":" justo debajo del nombre
+    while (i + 1 < lines.length && /^[^\s][^:]*:/.test(lines[i + 1]!)) {
+      const f = lines[++i]!;
+      if (!/^pma\s*:/i.test(f)) out.push(f);
+    }
+    if (want) out.push(`pma: true${cr}`);
+  }
+  return out.join('\n');
 }

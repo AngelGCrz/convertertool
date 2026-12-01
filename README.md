@@ -5,7 +5,9 @@ Herramientas web para preparar recursos del juego. Todo se ejecuta en el navegad
 Herramientas actuales:
 
 - **Visualizador**: reproduce animaciones de Spine (4.2 y 4.3, con imágenes PNG, WebP o KTX2), spritesheets (`.json` de TexturePacker/pixi con su imagen, también en varias partes y con sus animaciones), secuencias de fotogramas numerados (con FPS ajustables) e imágenes sueltas. Si se cargan varias cosas a la vez, muestra una lista para elegir.
-- **Conversor Spine KTX2**: convierte las páginas `.webp`/`.png` de los `.atlas` de Spine a KTX2 (Basis Universal UASTC + Zstd, alfa premultiplicado) y actualiza el `.atlas`. Se puede convertir todo o animación a animación.
+- **Conversor Spine KTX2**: convierte las páginas `.webp`/`.png` de los `.atlas` de Spine a KTX2 (Basis Universal UASTC + Zstd) y actualiza el `.atlas`. Se puede convertir todo o animación a animación.
+  - **Panel Texture** (como TexturePacker): *Max size* (ancho × alto, de 32 a 8192; las páginas más grandes se reducen a la mitad hasta caber), *Texture format*, *Pixel format* (BASISU/UASTC o BASISU/ETC1S), *Basis quality* (0–100; en UASTC 100 = sin RDO y más bajo = RDO con lambda de 0,25 a 10; en ETC1S se reparte en la calidad 1–255) y *Transparency handling* (Keep / Clear transparent pixels, Reduce border artifacts, Premultiply alpha, Discard alpha channel). No hay valores por defecto: no se puede convertir hasta elegirlas todas. Si se cambian después de convertir, lo convertido vuelve a quedar pendiente.
+  - El `pma` de cada página convertida se ajusta en el `.atlas`: `pma: true` con Premultiply alpha, sin `pma` con Keep/Clear/Reduce, y sin cambios con Discard.
   - **Visor**: el botón ▶ de cada animación la reproduce. Antes de convertir muestra el original; después compara original y KTX2 sincronizados, lado a lado o con cortina. Usa pixi.js v8 + spine-pixi-v8 (runtimes 4.2 y 4.3, según la versión del `.json`/`.skel`) y carga el KTX2 con libktx, igual que el juego.
 
 ## Desarrollo

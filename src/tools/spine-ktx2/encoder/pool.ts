@@ -1,12 +1,14 @@
 // Grupo de workers con el encoder de Basis Universal. Se crea una sola vez y se reutiliza.
 import wasmUrl from '@/vendor/basis/basis_encoder.wasm?url';
 import EncoderWorker from './basis.worker?worker';
+import type { EncodeParams } from '../settings';
 import type { FromWorker, ToWorker } from './messages';
 
 export interface EncodeJob {
   rgba: ArrayBuffer;
   width: number;
   height: number;
+  params: EncodeParams;
 }
 
 /** Un worker de codificación. Las peticiones se identifican por id, así que admite varias a la vez. */
@@ -44,12 +46,12 @@ export class KTX2Encoder {
     });
   }
 
-  /** Codifica RGBA con alfa premultiplicado. `job.rgba` se transfiere al worker y queda inutilizable aquí. */
+  /** Codifica RGBA. `job.rgba` se transfiere al worker y queda inutilizable aquí. */
   encode(job: EncodeJob): Promise<Uint8Array<ArrayBuffer>> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      const msg: ToWorker = { type: 'encode', id, rgba: job.rgba, width: job.width, height: job.height };
+      const msg: ToWorker = { type: 'encode', id, rgba: job.rgba, width: job.width, height: job.height, params: job.params };
       this.worker.postMessage(msg, [job.rgba]);
     });
   }

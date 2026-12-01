@@ -9,6 +9,10 @@ export interface BasisEncoder {
   setRDOUASTC(v: boolean): void;
   setRDOUASTCQualityScalar(v: number): void;
   setPackUASTCFlags(v: number): void;
+  /** ETC1S: calidad 1–255 */
+  setQualityLevel(v: number): void;
+  /** ETC1S: esfuerzo 0–6 */
+  setETC1SCompressionLevel(v: number): void;
   setKTX2AndBasisSRGBTransferFunc(v: boolean): void;
   setPerceptual(v: boolean): void;
   setMipGen(v: boolean): void;

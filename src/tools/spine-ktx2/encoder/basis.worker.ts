@@ -1,6 +1,8 @@
-// Worker que codifica RGBA (alfa premultiplicado) a KTX2 con Basis Universal: UASTC + Zstd, sRGB, sin mipmaps.
+// Worker que codifica RGBA a KTX2 con Basis Universal (UASTC + Zstd o ETC1S + BasisLZ), sRGB, sin mipmaps.
+// El formato y la calidad llegan en cada petición.
 import basisSource from '@/vendor/basis/basis_encoder.js?raw';
 import type { BasisFactory, BasisModule } from '@/vendor/basis/basis';
+import type { EncodeParams } from '../settings';
 import type { FromWorker, ToWorker } from './messages';
 
 const scope = self as unknown as {
@@ -22,16 +24,22 @@ function init(wasmBinary: ArrayBuffer): Promise<BasisModule> {
   return modulePromise;
 }
 
-function encode(m: BasisModule, rgba: ArrayBuffer, width: number, height: number): Uint8Array<ArrayBuffer> {
+function encode(m: BasisModule, rgba: ArrayBuffer, width: number, height: number, params: EncodeParams): Uint8Array<ArrayBuffer> {
   const enc = new m.BasisEncoder();
   try {
     enc.setCreateKTX2File(true);
     enc.setTexType(0); // 2D
-    enc.setUASTC(true);
-    enc.setKTX2UASTCSupercompression(true); // Zstd
-    enc.setRDOUASTC(true);
-    enc.setRDOUASTCQualityScalar(1.0);
-    enc.setPackUASTCFlags(2);
+    if (params.format === 'uastc') {
+      enc.setUASTC(true);
+      enc.setKTX2UASTCSupercompression(true); // Zstd
+      enc.setRDOUASTC(params.rdo);
+      if (params.rdo) enc.setRDOUASTCQualityScalar(params.lambda);
+      enc.setPackUASTCFlags(params.packLevel);
+    } else {
+      enc.setUASTC(false); // ETC1S, con supercompresión BasisLZ
+      enc.setQualityLevel(params.qualityLevel);
+      enc.setETC1SCompressionLevel(params.compressionLevel);
+    }
     enc.setKTX2AndBasisSRGBTransferFunc(true);
     enc.setPerceptual(true);
     enc.setMipGen(false);
@@ -58,7 +66,7 @@ scope.onmessage = async (e) => {
       scope.postMessage({ type: 'ready' });
     } else if (msg.type === 'encode') {
       if (!modulePromise) throw new Error('El codificador no está iniciado.');
-      const ktx2 = encode(await modulePromise, msg.rgba, msg.width, msg.height);
+      const ktx2 = encode(await modulePromise, msg.rgba, msg.width, msg.height, msg.params);
       scope.postMessage({ type: 'done', id: msg.id, ktx2: ktx2.buffer }, [ktx2.buffer]);
     }
   } catch (err) {

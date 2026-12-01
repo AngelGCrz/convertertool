@@ -32,4 +32,17 @@ describe('rewriteAtlas', () => {
     const out = rewriteAtlas(ATLAS, new Map([['hero.png', 'hero.ktx2']]));
     expect(out).toBe(ATLAS.replace('hero.png', 'hero.ktx2'));
   });
+  it('escribe pma: true en la página indicada', () => {
+    const out = rewriteAtlas(ATLAS, new Map(), new Map([['hero_2.webp', true]]));
+    expect(out).toBe(ATLAS.replace('size: 512,512\r\n', 'size: 512,512\r\npma: true\r\n'));
+  });
+  it('quita el pma de la página indicada', () => {
+    const out = rewriteAtlas(ATLAS, new Map([['hero.png', 'hero.ktx2']]), new Map([['hero.png', false]]));
+    expect(out).toBe(ATLAS.replace('hero.png', 'hero.ktx2').replace('pma: true\r\n', ''));
+  });
+  it('no duplica pma si ya estaba', () => {
+    const out = rewriteAtlas(ATLAS, new Map(), new Map([['hero.png', true]]));
+    expect(out).toBe(ATLAS.replace('pma: true\r\n', '').replace('size: 2048,2048\r\n', 'size: 2048,2048\r\npma: true\r\n'));
+  });
 });
+

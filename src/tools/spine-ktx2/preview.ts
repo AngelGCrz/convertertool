@@ -4,6 +4,8 @@ import { skeletonEntry } from '@/shared/spine/skeleton';
 import { spineViewerData } from '@/shared/spine/viewerData';
 import { spineSide } from '@/shared/viewer/sources';
 import type { ViewerInput } from '@/shared/viewer/types';
+import { outputAtlas } from './prepare';
+import type { AlphaMode } from './settings';
 import { summarize } from './stats';
 import type { SpineAnim } from './types';
 
@@ -15,7 +17,8 @@ export function previewBlocker(anim: SpineAnim): string | null {
   return null;
 }
 
-export async function buildViewerInput(anim: SpineAnim): Promise<ViewerInput> {
+/** @param alpha Transparency handling con que se convirtió (decide el "pma" del .atlas de la versión KTX2) */
+export async function buildViewerInput(anim: SpineAnim, alpha: AlphaMode | null): Promise<ViewerInput> {
   const data = await spineViewerData(anim);
   const sides = [spineSide('Original', `${fmtMB(anim.pages.reduce((n, p) => n + p.w * p.h * 4, 0))} en GPU`, data)];
   if (anim.pages.some((p) => p.status === 'converted' && p.out)) {
@@ -23,7 +26,8 @@ export async function buildViewerInput(anim: SpineAnim): Promise<ViewerInput> {
     for (const p of anim.pages) {
       if (p.status === 'converted' && p.out) pages.set(p.name, { kind: 'ktx2', data: new Blob([p.out]) });
     }
-    sides.push(spineSide('KTX2', `${fmtMB(summarize([anim]).memAfter)} en GPU`, { ...data, pages }));
+    const atlasText = alpha ? outputAtlas(anim, alpha, false) : data.atlasText;
+    sides.push(spineSide('KTX2', `${fmtMB(summarize([anim]).memAfter)} en GPU`, { ...data, atlasText, pages }));
   }
   return { title: anim.name, meta: `Spine ${data.version}`, sides };
 }

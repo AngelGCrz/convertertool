@@ -3,18 +3,24 @@ import { computed, reactive, ref, watch } from 'vue';
 import { saveBlob } from '@/shared/download';
 import { readBytes, rootFolderName, withoutSystemFiles, type FileEntry } from '@/shared/files';
 import { errorMessage } from '@/shared/format';
-import { decodeRGBA, halve, premultiply, probeImage } from '@/shared/image';
+import { decodeRGBA, probeImage } from '@/shared/image';
 import { joinPath } from '@/shared/paths';
 import { makeZip, type ZipFile } from '@/shared/zip';
-import { isAtlasPath, parseAtlas, rewriteAtlas } from '@/shared/spine/atlas';
-import { getEncoderPool } from './encoder/pool';
+import { isAtlasPath, parseAtlas } from '@/shared/spine/atlas';
+import { getEncoderPool, type EncodeJob } from './encoder/pool';
+import { outputAtlas, preparePixels } from './prepare';
+import { emptySettings, isComplete, missingSettings, encodeParams, type CompleteSettings, type TextureSettings } from './settings';
 import { applyMaxSize, summarize } from './stats';
-import type { AtlasPage, MaxSize, SpineAnim } from './types';
+import type { AtlasPage, SpineAnim } from './types';
 
 export function useSpineKtx2() {
   const anims = ref<SpineAnim[]>([]);
   const rootName = ref('spine');
-  const maxSize = ref<MaxSize>(2048);
+  /** Opciones de Texture: empiezan sin elegir */
+  const settings = ref<TextureSettings>(emptySettings());
+  const missing = computed(() => missingSettings(settings.value));
+  /** Opciones con las que se convirtió lo que ya está convertido */
+  let usedSettings: CompleteSettings | null = null;
   const loaded = ref(false);
   const busy = ref(false);
   const error = ref('');
@@ -26,7 +32,29 @@ export function useSpineKtx2() {
 
   const summary = computed(() => summarize(anims.value));
 
-  watch(maxSize, (max) => applyMaxSize(anims.value, max));
+  // Si cambian las opciones, lo convertido deja de valer: vuelve a "Lista" para convertirlo de nuevo
+  watch(
+    settings,
+    (s) => {
+      let changed = false;
+      for (const anim of anims.value) {
+        for (const p of anim.pages) {
+          if (p.status !== 'converted') continue;
+          p.status = 'ready';
+          p.out = null;
+          p.note = '';
+          changed = true;
+        }
+      }
+      if (changed) {
+        zip = null;
+        result.value = null;
+        downloadNote.value = '';
+        usedSettings = null;
+      }
+      applyMaxSize(anims.value, s.maxWidth, s.maxHeight);
+    },
+  );
 
   async function load(rawEntries: FileEntry[]) {
     if (busy.value) return;
@@ -55,7 +83,7 @@ export function useSpineKtx2() {
       }
     }
 
-    applyMaxSize(parsed, maxSize.value);
+    applyMaxSize(parsed, settings.value.maxWidth, settings.value.maxHeight);
     anims.value = parsed;
     rootName.value = rootFolderName(entries, 'spine');
     zip = null;
@@ -65,22 +93,29 @@ export function useSpineKtx2() {
     loaded.value = true;
   }
 
-  async function convertPage(anim: SpineAnim, p: AtlasPage, encode: (rgba: ArrayBuffer, w: number, h: number) => Promise<Uint8Array<ArrayBuffer>>) {
+  async function convertPage(
+    anim: SpineAnim,
+    p: AtlasPage,
+    opts: CompleteSettings,
+    encode: (job: EncodeJob) => Promise<Uint8Array<ArrayBuffer>>,
+  ): Promise<{ out: Uint8Array<ArrayBuffer>; note: string }> {
     if (!p.file || !p.target) throw new Error('Página sin imagen o sin tamaño final');
-    let { w, h, px } = await decodeRGBA(p.file);
-    if (!anim.pma) premultiply(px);
-    while (w > p.target.w) {
-      px = halve(px, w, h);
-      w /= 2;
-      h /= 2;
-    }
+    const { w, h, px, note } = preparePixels(await decodeRGBA(p.file), anim.pma, p.target, opts.alpha);
     const copy = px.byteOffset === 0 && px.byteLength === px.buffer.byteLength ? px : px.slice();
-    return encode(copy.buffer as ArrayBuffer, w, h);
+    const out = await encode({ rgba: copy.buffer as ArrayBuffer, width: w, height: h, params: encodeParams(opts.pixelFormat, opts.quality) });
+    return { out, note };
   }
 
   /** Convierte las páginas pendientes de todas las animaciones, o solo de `only`. */
   async function convert(only?: SpineAnim) {
     if (busy.value) return;
+    const current = settings.value;
+    if (!isComplete(current)) {
+      error.value = `Antes de convertir elige: ${missing.value.join(', ')}.`;
+      return;
+    }
+    const opts: CompleteSettings = { ...current };
+    usedSettings = opts;
     busy.value = true;
     error.value = '';
     result.value = null;
@@ -107,9 +142,10 @@ export function useSpineKtx2() {
             p.status = 'working';
             progress.text = `Convirtiendo ${p.name}`;
             try {
-              p.out = await convertPage(anim, p, (rgba, width, height) => encoder.encode({ rgba, width, height }));
+              const { out, note } = await convertPage(anim, p, opts, (job) => encoder.encode(job));
+              p.out = out;
               p.status = 'converted';
-              p.note = '';
+              p.note = note;
             } catch (err) {
               p.status = 'bad';
               p.note = `Error: ${errorMessage(err)}`;
@@ -159,9 +195,10 @@ export function useSpineKtx2() {
       files.push(f);
     };
     const enc = new TextEncoder();
+    const alpha = usedSettings?.alpha;
     for (const anim of anims.value) {
-      const renamed = new Map(anim.pages.filter((p) => p.status === 'converted').map((p) => [p.name, `${p.base}.ktx2`]));
-      push({ path: anim.atlasPath, data: enc.encode(rewriteAtlas(anim.text, renamed)) });
+      const atlas = alpha ? outputAtlas(anim, alpha, true) : anim.text;
+      push({ path: anim.atlasPath, data: enc.encode(atlas) });
       for (const p of anim.pages) {
         if (p.status === 'converted' && p.out) push({ path: joinPath(anim.dir, `${p.base}.ktx2`), data: p.out });
         else if (p.file) push({ path: joinPath(anim.dir, p.name), data: await readBytes(p.file) });
@@ -193,5 +230,8 @@ export function useSpineKtx2() {
     loaded.value = false;
   }
 
-  return { anims, maxSize, loaded, busy, error, progress, result, downloadNote, summary, load, convert, convertAll: () => convert(), download, reset };
+  /** Transparency handling con que se convirtió (para que el visor use el mismo .atlas) */
+  const convertedAlpha = () => usedSettings?.alpha ?? null;
+
+  return { anims, settings, missing, convertedAlpha, loaded, busy, error, progress, result, downloadNote, summary, load, convert, convertAll: () => convert(), download, reset };
 }

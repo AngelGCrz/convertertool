@@ -12,6 +12,8 @@ const props = defineProps<{
   canCompare: boolean;
   /** Se está convirtiendo algo (desactiva el botón Convertir) */
   busy: boolean;
+  /** Si no se puede convertir todavía (faltan opciones de Texture), el motivo */
+  convertBlocked: string | null;
 }>();
 const emit = defineEmits<{ play: []; convert: [] }>();
 
@@ -55,7 +57,14 @@ function dims(p: AtlasPage): string {
       </div>
       <div class="head-right">
         <div class="extra">{{ extras }}</div>
-        <button v-if="pending" class="btn small" type="button" :disabled="busy" @click="emit('convert')">
+        <button
+          v-if="pending"
+          class="btn small"
+          type="button"
+          :disabled="busy || !!convertBlocked"
+          :title="convertBlocked ?? undefined"
+          @click="emit('convert')"
+        >
           Convertir {{ pending === 1 ? '1 imagen' : `${pending} imágenes` }}
         </button>
         <button
