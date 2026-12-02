@@ -8,6 +8,29 @@ Herramientas actuales:
 - **Conversor Spine KTX2**: convierte las páginas `.webp`/`.png` de los `.atlas` de Spine a KTX2 (Basis Universal UASTC + Zstd) y actualiza el `.atlas`. Se puede convertir todo o animación a animación.
   - **Panel Texture** (como TexturePacker): *Max size* (ancho × alto, de 32 a 8192; las páginas más grandes se reducen a la mitad hasta caber), *Texture format*, *Pixel format* (BASISU/UASTC o BASISU/ETC1S), *Basis quality* (0–100; en UASTC 100 = sin RDO y más bajo = RDO con lambda de 0,25 a 10; en ETC1S se reparte en la calidad 1–255) y *Transparency handling* (Keep / Clear transparent pixels, Reduce border artifacts, Premultiply alpha, Discard alpha channel). No hay valores por defecto: no se puede convertir hasta elegirlas todas. Si se cambian después de convertir, lo convertido vuelve a quedar pendiente.
   - El `pma` de cada página convertida se ajusta en el `.atlas`: `pma: true` con Premultiply alpha, sin `pma` con Keep/Clear/Reduce, y sin cambios con Discard.
+  - **Recomendado: Premultiply alpha.** Requiere que el juego cargue los KTX2 con el arreglo de abajo; el visor ya funciona así. Sin premultiplicar, pixi aplica dos veces la transparencia de los slots (brillos más oscuros) y los slots *multiply* muestran el recuadro de la región.
+
+### Arreglo en el juego: respetar `pma: true` en KTX2
+
+`pixi.js/ktx2` marca siempre los KTX2 como no premultiplicados. Este envoltorio (en lugar de `import 'pixi.js/ktx2'`) hace caso al `pma: true` del `.atlas`, igual que con PNG/WebP. Los KTX2 sin `pma` siguen igual.
+
+```ts
+import 'pixi.js/ktx2';
+import { extensions, loadKTX2 } from 'pixi.js';
+
+const loadKTX2Pma = {
+  ...loadKTX2,
+  extension: { ...loadKTX2.extension, name: 'loadKTX2Pma' },
+  name: 'loadKTX2Pma',
+  async load(url: string, asset: any, loader: any) {
+    const texture = await loadKTX2.load(url, asset, loader);
+    if (asset?.data?.alphaMode === 'premultiplied-alpha') texture.source.alphaMode = 'premultiplied-alpha';
+    return texture;
+  },
+};
+extensions.remove(loadKTX2);
+extensions.add(loadKTX2Pma);
+```
   - **Visor**: el botón ▶ de cada animación la reproduce. Antes de convertir muestra el original; después compara original y KTX2 sincronizados, lado a lado o con cortina. Usa pixi.js v8 + spine-pixi-v8 (runtimes 4.2 y 4.3, según la versión del `.json`/`.skel`) y carga el KTX2 con libktx, igual que el juego.
 
 ## Desarrollo

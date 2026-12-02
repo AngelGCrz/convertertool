@@ -24,15 +24,16 @@ export class TextureCache {
   get(page: ViewerPage, pma: boolean): Promise<Texture> {
     let p = this.byBlob.get(page.data);
     if (!p) {
-      p = page.kind === 'ktx2' ? this.loadKtx2(page.data) : this.loadImage(page.data, pma);
+      const pagePma = page.pma ?? pma;
+      p = page.kind === 'ktx2' ? this.loadKtx2(page.data, pagePma) : this.loadImage(page.data, pagePma);
       if (page.kind === 'ktx2') this.ktx2.push(p);
       this.byBlob.set(page.data, p);
     }
     return p;
   }
 
-  private async loadKtx2(blob: Blob): Promise<Texture> {
-    return loadKTX2Texture(new Uint8Array(await blob.arrayBuffer()));
+  private async loadKtx2(blob: Blob, pma: boolean): Promise<Texture> {
+    return loadKTX2Texture(new Uint8Array(await blob.arrayBuffer()), pma);
   }
 
   private async loadImage(blob: Blob, pma: boolean): Promise<Texture> {

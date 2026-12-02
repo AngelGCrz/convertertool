@@ -24,7 +24,9 @@ export async function buildViewerInput(anim: SpineAnim, alpha: AlphaMode | null)
   if (anim.pages.some((p) => p.status === 'converted' && p.out)) {
     const pages = new Map(data.pages);
     for (const p of anim.pages) {
-      if (p.status === 'converted' && p.out) pages.set(p.name, { kind: 'ktx2', data: new Blob([p.out]) });
+      // Las páginas convertidas llevan el "pma" que se escribe en el .atlas de salida
+      const pma = alpha === 'discard' ? anim.pma : alpha === 'premultiply';
+      if (p.status === 'converted' && p.out) pages.set(p.name, { kind: 'ktx2', data: new Blob([p.out]), pma });
     }
     const atlasText = alpha ? outputAtlas(anim, alpha, false) : data.atlasText;
     sides.push(spineSide('KTX2', `${fmtMB(summarize([anim]).memAfter)} en GPU`, { ...data, atlasText, pages }));

@@ -52,24 +52,26 @@ export const PIXEL_FORMATS: Choice<PixelFormat>[] = [
   },
 ];
 
-// pixi.js (pixi.js/ktx2) carga todo KTX2 como alfa SIN premultiplicar ("no-premultiply-alpha") y mezcla con
-// los modos "-npm" (color × alfa). Por eso lo correcto para el juego es alfa sin premultiplicar.
-const EDGE_WARN =
-  'Al escalar, los bordes pueden verse con un contorno fino (del color de los píxeles transparentes). Para evitarlo usa Reduce border artifacts. Revisa el resultado con Comparar.';
+// El juego carga los KTX2 con pixi.js/ktx2 + un arreglo que respeta "pma: true" del .atlas. Con alfa sin
+// premultiplicar, pixi mezcla con los modos "-npm" y aplica dos veces la transparencia de los slots (brillos
+// más oscuros) y los slots "multiply" muestran el recuadro de la región. Medido con sym_1_megasym: 7–11 % de
+// píxeles muy distintos sin premultiplicar frente a 0,14 % con Premultiply alpha.
+const STRAIGHT_WARN =
+  'Con KTX2 sin premultiplicar, los brillos y slots con transparencia se ven más oscuros, y los slots en modo Multiply pueden mostrar un recuadro. Se recomienda Premultiply alpha. Revisa el resultado con Comparar.';
 
 export const ALPHA_MODES: Choice<AlphaMode>[] = [
-  { value: 'keep', label: 'Keep transparent pixels', hint: 'No toca los píxeles: alfa sin premultiplicar.', warn: EDGE_WARN },
-  { value: 'clear', label: 'Clear transparent pixels', hint: 'Pone a negro el color de los píxeles totalmente transparentes. Comprime mejor.', warn: EDGE_WARN },
+  { value: 'keep', label: 'Keep transparent pixels', hint: 'No toca los píxeles: alfa sin premultiplicar.', warn: STRAIGHT_WARN },
+  { value: 'clear', label: 'Clear transparent pixels', hint: 'Pone a negro el color de los píxeles totalmente transparentes. Comprime mejor.', warn: STRAIGHT_WARN },
   {
     value: 'bleed',
     label: 'Reduce border artifacts',
-    hint: 'Rellena los píxeles transparentes con el color del borde más cercano para evitar halos al filtrar o reducir. Recomendado para KTX2.',
+    hint: 'Rellena los píxeles transparentes con el color del borde más cercano para evitar halos al filtrar o reducir.',
+    warn: STRAIGHT_WARN,
   },
   {
     value: 'premultiply',
     label: 'Premultiply alpha',
-    hint: 'Multiplica el color por el alfa y marca "pma: true" en el .atlas.',
-    warn: 'pixi.js carga los KTX2 como alfa sin premultiplicar: con esta opción las zonas semitransparentes (brillos, humo, sombras) se verán más oscuras en el juego. Revisa el resultado con Comparar.',
+    hint: 'Multiplica el color por el alfa y marca "pma: true" en el .atlas. Recomendado: conserva colores, transparencias y brillos como el original.',
   },
   {
     value: 'discard',

@@ -5,6 +5,8 @@ import type { TextureCache } from './textures';
 export interface ViewerPage {
   kind: 'image' | 'ktx2';
   data: Blob;
+  /** Alfa premultiplicado de esta página; si no se indica, vale el "pma" del .atlas */
+  pma?: boolean;
 }
 
 export interface Rect {
