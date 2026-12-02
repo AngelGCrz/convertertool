@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { fmtSize } from '@/shared/format';
+import { fmtMB, fmtSize } from '@/shared/format';
 import { basename } from '@/shared/paths';
+import { overLimit, summarize, type MemWarning as MemWarningData } from '../stats';
 import type { AtlasPage, PageStatus, SpineAnim } from '../types';
+import MemWarning from './MemWarning.vue';
 
 const props = defineProps<{
   anim: SpineAnim;
@@ -14,6 +16,10 @@ const props = defineProps<{
   busy: boolean;
   /** Si no se puede convertir todavía (faltan opciones de Texture), el motivo */
   convertBlocked: string | null;
+  /** Mostrar su propio botón Convertir (con una sola animación sobra: ya está el general) */
+  showConvert?: boolean;
+  /** Aviso de memoria (solo cuando hay varias animaciones; con una va en el resumen) */
+  memWarning?: MemWarningData | null;
 }>();
 const emit = defineEmits<{ play: []; convert: [] }>();
 
@@ -28,6 +34,23 @@ const CHIPS: Record<PageStatus, [cls: string, label: string]> = {
   missing: ['bad', 'Falta imagen'],
   bad: ['bad', 'Error'],
 };
+
+const MEM_CHIPS: Record<MemWarningData['state'], [cls: string, label: string]> = {
+  convert: ['warn', 'Pesa demasiado'],
+  still: ['bad', 'Pesa demasiado'],
+  done: ['ok', 'Peso correcto'],
+};
+
+/**
+ * Peso neutro para las que no pasan el límite (las que lo pasan ya llevan su aviso). Tras convertir,
+ * "antes → ahora". Nada si ya eran todas KTX2.
+ */
+const weight = computed(() => {
+  const a = props.anim;
+  if (overLimit(a) || a.pages.every((p) => p.status === 'skip')) return null;
+  const s = summarize([a]);
+  return s.converted ? `${fmtMB(s.memBefore)} → ${fmtMB(s.memAfter)}` : fmtMB(s.memBefore);
+});
 
 const extras = computed(() =>
   props.anim.extras.length ? `+ ${props.anim.extras.map((e) => basename(e.path)).join(', ')}` : 'Sin .json en la carpeta',
@@ -52,13 +75,17 @@ function dims(p: AtlasPage): string {
   <article class="panel">
     <div class="anim-head">
       <div>
-        <h3>{{ anim.name }}</h3>
+        <h3>
+          {{ anim.name }}
+          <span v-if="memWarning" class="chip" :class="MEM_CHIPS[memWarning.state][0]">{{ MEM_CHIPS[memWarning.state][1] }}</span>
+          <span v-else-if="weight" class="chip weight" title="Memoria que ocupa en el móvil">{{ weight }}</span>
+        </h3>
         <div class="path">{{ anim.atlasPath }}</div>
       </div>
       <div class="head-right">
         <div class="extra">{{ extras }}</div>
         <button
-          v-if="pending"
+          v-if="pending && showConvert"
           class="btn small"
           type="button"
           :disabled="busy || !!convertBlocked"
@@ -79,6 +106,15 @@ function dims(p: AtlasPage): string {
         </button>
       </div>
     </div>
+    <MemWarning
+      v-if="memWarning"
+      class="mem"
+      :warning="memWarning"
+      :pending="pending"
+      :busy="busy"
+      :convert-blocked="convertBlocked"
+      @convert="emit('convert')"
+    />
     <p v-if="playBlocked" class="blocked">{{ playBlocked }}</p>
     <ul class="pages">
       <li v-for="p in anim.pages" :key="p.name" class="page">
@@ -95,12 +131,15 @@ function dims(p: AtlasPage): string {
 
 <style scoped>
 .anim-head { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.anim-head h3 .chip { font-family: var(--font-body); vertical-align: 2px; margin-left: 6px; }
+.chip.weight { background: var(--surface-2); color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .anim-head h3 { margin: 0; font-family: var(--font-display); font-size: 17px; }
 .path { font-family: var(--font-mono); font-size: 12px; color: var(--muted); word-break: break-all; }
 .head-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .extra { font-size: 13px; color: var(--muted); }
 .play, .small { padding: 7px 12px; font-size: 14px; }
 .play svg { width: 16px; height: 16px; fill: currentColor; }
+.mem { border-radius: 0; border-bottom: 1px solid var(--line); }
 .blocked { margin: 0; padding: 6px 16px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .pages { list-style: none; margin: 0; padding: 0; }
 .page { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 10px 16px; }

@@ -7,6 +7,7 @@ import AnimCard from './components/AnimCard.vue';
 import MemorySummary from './components/MemorySummary.vue';
 import TexturePanel from './components/TexturePanel.vue';
 import { buildViewerInput, previewBlocker } from './preview';
+import { MEM_LIMIT, memWarning, overLimit, sortByMemory } from './stats';
 import type { SpineAnim } from './types';
 import { useSpineKtx2 } from './useSpineKtx2';
 
@@ -25,6 +26,15 @@ const convertLabel = computed(() =>
 // No se convierte nada hasta elegir todas las opciones de Texture
 const convertBlocked = computed(() => (missing.value.length ? `Falta elegir: ${missing.value.join(', ')}` : null));
 const pct = computed(() => (progress.total ? Math.round((progress.done / progress.total) * 100) : 100));
+
+// Lista de animaciones: las que superan el límite de memoria primero, y filtro para ver solo esas
+const onlyOver = ref(false);
+const limitMB = MEM_LIMIT / (1024 * 1024);
+const overCount = computed(() => anims.value.filter(overLimit).length);
+const shownAnims = computed(() => (anims.value.length > 1 ? sortByMemory(anims.value, onlyOver.value) : anims.value));
+watch(overCount, (n) => {
+  if (!n) onlyOver.value = false;
+});
 
 // Visor
 const viewerInput = ref<ViewerInput | null>(null);
@@ -80,7 +90,7 @@ watch(result, async (r) => {
     <div v-if="error" class="notice bad" role="alert">{{ error }}</div>
 
     <section v-if="loaded" class="review" aria-label="Revisión">
-      <MemorySummary :summary="summary" />
+      <MemorySummary :summary="summary" :anims="anims" />
 
       <TexturePanel v-model="settings" :disabled="busy" />
 
@@ -120,15 +130,25 @@ watch(result, async (r) => {
         <p v-if="downloadNote" class="hint">{{ downloadNote }}</p>
       </div>
 
+      <div v-if="anims.length > 1 && overCount" class="list-tools">
+        <span class="hint">Primero las que superan {{ limitMB }} MB, de mayor a menor.</span>
+        <label class="check">
+          <input v-model="onlyOver" type="checkbox">
+          Solo las que superan {{ limitMB }} MB ({{ overCount }} de {{ anims.length }})
+        </label>
+      </div>
+
       <div class="anims">
         <AnimCard
-          v-for="a in anims"
+          v-for="a in shownAnims"
           :key="a.atlasPath"
           :anim="a"
           :play-blocked="playBlocked(a)"
           :can-compare="canCompare(a)"
           :busy="busy"
           :convert-blocked="convertBlocked"
+          :mem-warning="anims.length > 1 ? memWarning(a) : null"
+          :show-convert="anims.length > 1"
           @play="openViewer(a)"
           @convert="convert(a)"
         />
@@ -157,6 +177,10 @@ watch(result, async (r) => {
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: flex-end; }
 .option { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .option > span { font-weight: 600; }
+
+.list-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
 
 .anims { display: flex; flex-direction: column; gap: 14px; }
 
