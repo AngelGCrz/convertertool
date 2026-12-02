@@ -20,7 +20,23 @@ Funciona también en Remote-SSH, WSL, contenedores y Codespaces: se instala en e
    code --install-extension dpi-viewer.vsix
    ```
 
-Para actualizar, instala el `.vsix` nuevo encima.
+O en un paso, siempre con la última versión:
+
+```sh
+curl -sLO https://github.com/AngelGCrz/convertertool/releases/latest/download/dpi-viewer.vsix && code --install-extension dpi-viewer.vsix
+```
+
+### Actualizaciones
+
+Desde la 0.2.0, al abrir VS Code (como mucho una vez al día) la extensión mira en GitHub Releases si hay una versión nueva y avisa: **Actualizar** la descarga e instala, y después ofrece recargar la ventana. También se puede comprobar a mano con **Visor DPI: Buscar actualizaciones** en la paleta de comandos. El aviso se desactiva con el ajuste `dpiViewer.checkForUpdates`.
+
+## Publicar una versión nueva
+
+1. Sube `"version"` en `vscode/package.json` (p. ej. `0.2.1`).
+2. Commit y push a `main`.
+3. `git tag vscode-v0.2.1 && git push personal vscode-v0.2.1`: el workflow `vscode.yml` compila el `.vsix` y crea la release. Las extensiones instaladas avisarán de ella.
+
+La etiqueta tiene que coincidir con la versión del `package.json`.
 
 ## Desarrollo
 
@@ -34,4 +50,5 @@ npm run build:vscode    # compila el visor (vscode/media/viewer.html) y genera v
 Para probar sin instalar: abre la carpeta `vscode/` en VS Code y pulsa `F5` (abre una ventana con la extensión cargada), después de haber compilado una vez con `npm run build:vscode`.
 
 - `src/extension.ts`: comando, lectura de archivos y panel.
+- `src/update.ts`: aviso de versión nueva (GitHub Releases).
 - El visor es el de la web (`src/tools/viewer/ViewerTool.vue` en modo `embedded`), con su entrada en `src/vscode/`.

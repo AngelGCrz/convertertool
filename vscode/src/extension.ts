@@ -3,6 +3,7 @@
 // Remote-SSH, WSL, contenedores y Codespaces: el panel se dibuja en el ordenador de cada uno.
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
+import { registerUpdates } from './update';
 
 // Copia de src/vscode/messages.ts (el webview se compila aparte con Vite)
 interface WireFile {
@@ -27,6 +28,7 @@ interface Selection {
 }
 
 export function activate(context: vscode.ExtensionContext) {
+  registerUpdates(context);
   context.subscriptions.push(
     vscode.commands.registerCommand('dpiViewer.open', async (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
       let picked = uris?.length ? uris : uri ? [uri] : await pick();

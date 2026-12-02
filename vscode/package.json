@@ -2,21 +2,42 @@
   "name": "dpi-viewer",
   "displayName": "Visor DPI",
   "description": "Reproduce animaciones de Spine (4.2/4.3), spritesheets, secuencias de fotogramas e imágenes PNG, WebP y KTX2 dentro de VS Code.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "dpi-tools",
   "private": true,
   "license": "UNLICENSED",
-  "repository": { "type": "git", "url": "https://github.com/AngelGCrz/convertertool.git" },
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Visualization", "Other"],
-  "keywords": ["spine", "spritesheet", "ktx2", "animation", "pixi"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AngelGCrz/convertertool.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "spine",
+    "spritesheet",
+    "ktx2",
+    "animation",
+    "pixi"
+  ],
   "main": "./dist/extension.js",
-  "extensionKind": ["ui", "workspace"],
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": true },
+    "untrustedWorkspaces": {
+      "supported": true
+    },
     "virtualWorkspaces": true
   },
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
       {
@@ -24,6 +45,11 @@
         "title": "Abrir en Visor DPI",
         "category": "Visor DPI",
         "icon": "$(play)"
+      },
+      {
+        "command": "dpiViewer.checkForUpdates",
+        "title": "Buscar actualizaciones",
+        "category": "Visor DPI"
       }
     ],
     "menus": {
@@ -40,6 +66,16 @@
           "when": "resourceExtname =~ /^\\.(atlas|skel|png|webp|ktx2)$/i"
         }
       ]
+    },
+    "configuration": {
+      "title": "Visor DPI",
+      "properties": {
+        "dpiViewer.checkForUpdates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Avisar al abrir VS Code (como mucho una vez al día) si hay una versión nueva de Visor DPI en GitHub Releases."
+        }
+      }
     }
   },
   "scripts": {
