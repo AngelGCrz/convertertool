@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import DropZone from '@/shared/components/DropZone.vue';
 import type { FileEntry } from '@/shared/files';
 import { errorMessage } from '@/shared/format';
@@ -7,6 +7,18 @@ import type { ViewerInput } from '@/shared/viewer/types';
 import { useViewerTool, type ItemKind, type ViewItem } from './useViewerTool';
 
 const AnimationViewer = defineAsyncComponent(() => import('@/shared/viewer/AnimationViewer.vue'));
+
+// En la web los archivos llegan por la zona de arrastre. Dentro de otra aplicación (la extensión de VS Code)
+// llegan por `files`: sin cabecera ni zona de arrastre, y "Cargar otros archivos" se pide fuera con `again`.
+const props = withDefaults(
+  defineProps<{
+    embedded?: boolean;
+    /** Lo que mostrar; `focus` es la ruta de lo que se abre directamente (p. ej. un .atlas) */
+    files?: { entries: FileEntry[]; focus?: string } | null;
+  }>(),
+  { embedded: false, files: null },
+);
+const emit = defineEmits<{ again: [] }>();
 
 const { items, loading, error, load, reset } = useViewerTool();
 const openError = ref('');
@@ -27,9 +39,13 @@ const counts = computed(() => {
   return bits.join(' · ');
 });
 
+/** Lo que está abierto en el visor, para volver a abrirlo si se recargan los archivos */
+let openedId: string | null = null;
+
 async function open(item: ViewItem) {
   opener = document.activeElement as HTMLElement | null;
   openError.value = '';
+  openedId = item.id;
   try {
     viewerInput.value = await item.open();
   } catch (err) {
@@ -38,24 +54,46 @@ async function open(item: ViewItem) {
 }
 function close() {
   viewerInput.value = null;
+  openedId = null;
   opener?.focus();
 }
 
-async function onFiles(entries: FileEntry[]) {
+async function onFiles(entries: FileEntry[], focus?: string) {
+  const reopen = openedId;
+  viewerInput.value = null;
+  openedId = null;
+  openError.value = '';
   const loaded = await load(entries);
-  // Si solo hay una animación, se abre directamente (una imagen suelta no: puede ser un spritesheet sin su .json)
-  const [only] = loaded;
-  if (loaded.length === 1 && only && !only.problem && only.kind !== 'image') await open(only);
+  const usable = (i: ViewItem | undefined) => (i && !i.problem ? i : undefined);
+  // Lo que estaba abierto (al recargar) o lo pedido; si no, y solo hay una animación, se abre directamente
+  // (una imagen suelta no: puede ser un spritesheet sin su .json)
+  const target =
+    usable(loaded.find((i) => i.id === reopen)) ??
+    usable(focus ? loaded.find((i) => i.path.toLowerCase() === focus.toLowerCase()) : undefined) ??
+    (loaded.length === 1 && loaded[0]!.kind !== 'image' ? usable(loaded[0]) : undefined);
+  if (target) await open(target);
 }
 function again() {
+  if (props.embedded) {
+    emit('again');
+    return;
+  }
   reset();
   openError.value = '';
 }
+
+watch(
+  () => props.files,
+  (f) => {
+    if (f) void onFiles(f.entries, f.focus);
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
   <div class="tool">
-    <header class="tool-header">
+    <header v-if="!embedded" class="tool-header">
       <div class="kicker">Herramienta de animación · Visualizador</div>
       <h1>Visualizador</h1>
       <p class="lead">
@@ -64,7 +102,8 @@ function again() {
       </p>
     </header>
 
-    <template v-if="!items.length">
+    <p v-if="embedded && loading" class="hint" role="status">Leyendo archivos…</p>
+    <template v-if="!items.length && !embedded">
       <DropZone
         :title="loading ? 'Leyendo archivos…' : 'Arrastra aquí la animación o las imágenes'"
         :disabled="loading"
@@ -89,7 +128,10 @@ function again() {
     <section v-if="items.length" class="results" aria-label="Contenido cargado">
       <div class="bar">
         <span class="hint">{{ counts }}</span>
-        <button class="linklike" type="button" @click="again">Cargar otros archivos</button>
+        <span class="bar-actions">
+          <slot name="actions" />
+          <button class="linklike" type="button" @click="again">Cargar otros archivos</button>
+        </span>
       </div>
       <p v-if="sheetTip" class="notice warn">
         Si alguna imagen tiene varios fotogramas dentro (un spritesheet), carga también su <b>.json</b> para verla animada.
@@ -125,6 +167,7 @@ function again() {
 
 .results { display: flex; flex-direction: column; gap: 12px; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bar-actions { display: flex; gap: 16px; align-items: center; }
 .list { list-style: none; margin: 0; padding: 0; }
 .item { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 16px; }
 .item + .item { border-top: 1px solid var(--line); }

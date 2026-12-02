@@ -1,0 +1,45 @@
+name: Extensión de VS Code (.vsix)
+
+# Al subir una etiqueta "vscode-v0.2.0" se compila la extensión y se publica en GitHub Releases.
+# Sin etiqueta (ejecución manual), el .vsix queda como artefacto del workflow.
+on:
+  push:
+    tags: ["vscode-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            vscode/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && npm --prefix vscode ci
+
+      - name: Build .vsix
+        run: npm run build:vscode
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: dpi-viewer
+          path: vscode/dpi-viewer.vsix
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" vscode/dpi-viewer.vsix --title "Visor DPI ${GITHUB_REF_NAME#vscode-v}" --generate-notes

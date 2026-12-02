@@ -44,7 +44,12 @@ npm test              # tests (Vitest)
 npm run typecheck     # comprobación de tipos (vue-tsc)
 npm run build         # build para el servidor web → dist/
 npm run build:single  # un solo HTML para doble clic / sin internet → dist-single/Herramientas-DPI.html
+npm run build:vscode  # extensión de VS Code con el Visualizador → vscode/dpi-viewer.vsix (antes: npm --prefix vscode install)
 ```
+
+### Extensión de VS Code
+
+`vscode/` contiene la extensión **Visor DPI** (clic derecho en una carpeta → *Abrir en Visor DPI*). Se reparte como `.vsix` por GitHub Releases: al subir una etiqueta `vscode-v0.2.0` el workflow `vscode.yml` la compila y la publica. Instrucciones de uso e instalación en [vscode/README.md](vscode/README.md).
 
 ### Publicar en el servidor
 
@@ -76,6 +81,7 @@ src/
   styles/base.css               Tokens de color (claro/oscuro) y estilos comunes
   vendor/basis/                 Encoder de Basis Universal (Emscripten) + tipos
   vendor/libktx/                Transcodificador KTX2 de pixi.js (para funcionar sin internet)
+  vscode/                       Entrada del visor para el webview de la extensión de VS Code (vscode/ en la raíz)
 ```
 
 ## Añadir una herramienta
