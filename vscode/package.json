@@ -2,7 +2,7 @@
   "name": "dpi-viewer",
   "displayName": "Visor DPI",
   "description": "Reproduce animaciones de Spine (4.2/4.3), spritesheets, secuencias de fotogramas e imágenes PNG, WebP y KTX2 dentro de VS Code.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "dpi-tools",
   "private": true,
   "license": "UNLICENSED",
