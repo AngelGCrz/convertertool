@@ -25,15 +25,16 @@ export class TextureCache {
     let p = this.byBlob.get(page.data);
     if (!p) {
       const pagePma = page.pma ?? pma;
-      p = page.kind === 'ktx2' ? this.loadKtx2(page.data, pagePma) : this.loadImage(page.data, pagePma);
+      // KTX2: como en el juego, sin mirar el "pma" (pixi.js/ktx2 lo ignora)
+      p = page.kind === 'ktx2' ? this.loadKtx2(page.data) : this.loadImage(page.data, pagePma);
       if (page.kind === 'ktx2') this.ktx2.push(p);
       this.byBlob.set(page.data, p);
     }
     return p;
   }
 
-  private async loadKtx2(blob: Blob, pma: boolean): Promise<Texture> {
-    return loadKTX2Texture(new Uint8Array(await blob.arrayBuffer()), pma);
+  private async loadKtx2(blob: Blob): Promise<Texture> {
+    return loadKTX2Texture(new Uint8Array(await blob.arrayBuffer()));
   }
 
   private async loadImage(blob: Blob, pma: boolean): Promise<Texture> {

@@ -47,15 +47,17 @@ onUnmounted(() => window.removeEventListener('message', onMessage));
 
 <template>
   <main class="vsc">
-    <h1 v-if="title" class="title">{{ title }}</h1>
-    <p v-if="reading" class="hint" role="status">Leyendo archivos…</p>
+    <template v-if="!files">
+      <p v-if="reading" class="hint" role="status">Leyendo archivos…</p>
+    </template>
     <div v-if="error" class="notice bad" role="alert">
       {{ error }}
       <button class="linklike" type="button" @click="send({ type: 'pick' })">Elegir otra carpeta</button>
     </div>
-    <ViewerTool v-if="files" embedded :files="files" @again="send({ type: 'pick' })">
+    <ViewerTool v-if="files" embedded :files="files" :subtitle="title" @again="send({ type: 'pick' })">
       <template #actions>
-        <button class="linklike" type="button" title="Vuelve a leer los archivos del disco" @click="send({ type: 'reload' })">
+        <button class="tool-btn" type="button" title="Vuelve a leer los archivos del disco" @click="send({ type: 'reload' })">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
           Recargar
         </button>
       </template>
@@ -64,7 +66,8 @@ onUnmounted(() => window.removeEventListener('message', onMessage));
 </template>
 
 <style scoped>
-.vsc { max-width: 920px; margin: 0 auto; padding: 20px 4px 48px; display: flex; flex-direction: column; gap: 16px; }
-.title { font-family: var(--font-display); font-size: 20px; margin: 0; word-break: break-all; }
+.vsc { min-height: 100vh; display: flex; flex-direction: column; }
+.hint { margin: 0; padding: 24px; }
+.notice { margin: 0; border-radius: 0; }
 .notice .linklike { margin-left: 8px; }
 </style>

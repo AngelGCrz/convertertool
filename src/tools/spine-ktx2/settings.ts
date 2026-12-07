@@ -1,4 +1,4 @@
-// Opciones de "Texture" (al estilo de TexturePacker). Ninguna tiene valor por defecto: las elige el usuario.
+// Opciones de "Texture" (al estilo de TexturePacker). Empiezan con los valores recomendados (defaultSettings).
 
 export type TextureFormat = 'ktx2';
 export type PixelFormat = 'basisu-uastc' | 'basisu-etc1s';
@@ -13,6 +13,8 @@ export interface TextureSettings {
   /** Basis quality, 0–100 */
   quality: number | null;
   alpha: AlphaMode | null;
+  /** Optimizar para Pixi: premultiplicar solo las imágenes de slots Multiply y Screen (con Keep/Clear/Reduce) */
+  forGame: boolean;
 }
 
 export type CompleteSettings = { [K in keyof TextureSettings]: NonNullable<TextureSettings[K]> };
@@ -24,6 +26,18 @@ export const emptySettings = (): TextureSettings => ({
   pixelFormat: null,
   quality: null,
   alpha: null,
+  forGame: true,
+});
+
+/** Valores con que empieza el conversor: 1024×1024, KTX2, UASTC, calidad 100, Reduce border artifacts y Optimizar para Pixi */
+export const defaultSettings = (): CompleteSettings => ({
+  maxWidth: 1024,
+  maxHeight: 1024,
+  textureFormat: 'ktx2',
+  pixelFormat: 'basisu-uastc',
+  quality: 100,
+  alpha: 'bleed',
+  forGame: true,
 });
 
 /** Medidas de Max size, como en TexturePacker */
@@ -35,6 +49,8 @@ interface Choice<T> {
   hint: string;
   /** Aviso que se muestra al elegirla (no impide usarla) */
   warn?: string;
+  /** Resumen para la viñeta de ayuda (ⓘ) */
+  tip?: string;
 }
 
 export const TEXTURE_FORMATS: Choice<TextureFormat>[] = [{ value: 'ktx2', label: 'KTX2 (.ktx2)', hint: 'Contenedor Khronos KTX 2.0.' }];
@@ -52,31 +68,39 @@ export const PIXEL_FORMATS: Choice<PixelFormat>[] = [
   },
 ];
 
-// El juego carga los KTX2 con pixi.js/ktx2 + un arreglo que respeta "pma: true" del .atlas. Con alfa sin
-// premultiplicar, pixi mezcla con los modos "-npm" y aplica dos veces la transparencia de los slots (brillos
-// más oscuros) y los slots "multiply" muestran el recuadro de la región. Medido con sym_1_megasym: 7–11 % de
-// píxeles muy distintos sin premultiplicar frente a 0,14 % con Premultiply alpha.
-const STRAIGHT_WARN =
-  'Con KTX2 sin premultiplicar, los brillos y slots con transparencia se ven más oscuros, y los slots en modo Multiply pueden mostrar un recuadro. Se recomienda Premultiply alpha. Revisa el resultado con Comparar.';
+// Los juegos cargan los KTX2 con pixi.js/ktx2 tal cual: lo marca siempre 'no-premultiply-alpha' e ignora el
+// "pma: true" del .atlas. Entonces pixi mezcla Normal, Additive y Screen con sus modos "-npm" (esperan alfa sin
+// premultiplicar) y Multiply con el normal (espera alfa premultiplicado). Medido con pixi.js 8.11 + Spine 4.3.13
+// frente al PNG (icing_landscape, hand, sym_10, burst_explosion de G456):
+// - Normal y Additive: sin premultiplicar, igual que el PNG; premultiplicado, cortes oscuros en los bordes suaves.
+// - Multiply: premultiplicado, bien; sin premultiplicar, se ve el recuadro de la imagen.
+// - Screen: premultiplicado, casi igual; sin premultiplicar, oscurece lo que tiene debajo (millones de píxeles).
+// "Optimizar para Pixi" premultiplica solo las imágenes de slots Multiply y Screen. Lo que ningún archivo arregla: un slot Normal, Additive o
+// Screen semitransparente se ve más tenue (pixi aplica dos veces su transparencia).
+const PMA_WARN =
+  'En el juego (pixi.js no lee el "pma" de los KTX2), los bordes suaves de los slots Normal y Additive se ven con cortes oscuros. Usa Reduce border artifacts con «Optimizar para Pixi».';
 
 export const ALPHA_MODES: Choice<AlphaMode>[] = [
-  { value: 'keep', label: 'Keep transparent pixels', hint: 'No toca los píxeles: alfa sin premultiplicar.', warn: STRAIGHT_WARN },
-  { value: 'clear', label: 'Clear transparent pixels', hint: 'Pone a negro el color de los píxeles totalmente transparentes. Comprime mejor.', warn: STRAIGHT_WARN },
+  { value: 'keep', label: 'Keep transparent pixels', hint: 'No toca los píxeles: alfa sin premultiplicar.', tip: 'Sin premultiplicar.' },
+  { value: 'clear', label: 'Clear transparent pixels', hint: 'Pone a negro el color de los píxeles totalmente transparentes. Comprime mejor.', tip: 'Como Keep, con los píxeles transparentes en negro (puede dejar halos oscuros al reducir).' },
   {
     value: 'bleed',
     label: 'Reduce border artifacts',
     hint: 'Rellena los píxeles transparentes con el color del borde más cercano para evitar halos al filtrar o reducir.',
-    warn: STRAIGHT_WARN,
+    tip: 'Recomendado. Como Bleed de Spine: rellena el color de los bordes transparentes.',
   },
   {
     value: 'premultiply',
     label: 'Premultiply alpha',
-    hint: 'Multiplica el color por el alfa y marca "pma: true" en el .atlas. Recomendado: conserva colores, transparencias y brillos como el original.',
+    hint: 'Multiplica el color por el alfa y marca "pma: true" en el .atlas.',
+    warn: PMA_WARN,
+    tip: 'Cortes oscuros en los bordes en el juego: pixi.js ignora el "pma" de los KTX2.',
   },
   {
     value: 'discard',
     label: 'Discard alpha channel',
     hint: 'Quita la transparencia: la imagen queda totalmente opaca. Para fondos y piezas sin transparencia.',
+    tip: 'Solo para imágenes sin transparencia (fondos).',
   },
 ];
 
@@ -87,11 +111,30 @@ const FIELD_NAMES: Record<keyof TextureSettings, string> = {
   pixelFormat: 'Pixel format',
   quality: 'Basis quality',
   alpha: 'Transparency handling',
+  forGame: 'Optimizar para Pixi',
 };
+
+/** «Optimizar para Pixi» solo cambia algo con alfa sin premultiplicar (Keep, Clear, Reduce) */
+export const gameApplies = (alpha: AlphaMode | null): boolean => alpha === 'keep' || alpha === 'clear' || alpha === 'bleed';
+
+export const FOR_GAME_HINT = 'Prepara las imágenes de slots Multiply y Screen para que el juego las dibuje igual que el PNG.';
+export const FOR_GAME_OFF_WARN = 'Sin ajustar, en el juego los slots Multiply muestran el recuadro de su imagen y los Screen oscurecen lo que hay debajo.';
 
 /** Nombres de las opciones que faltan por elegir. */
 export function missingSettings(s: TextureSettings): string[] {
   return (Object.keys(FIELD_NAMES) as (keyof TextureSettings)[]).filter((k) => s[k] === null).map((k) => FIELD_NAMES[k]);
+}
+
+export function sameSettings(a: TextureSettings, b: TextureSettings): boolean {
+  // La casilla no cuenta con Premultiply ni Discard: no cambia nada
+  return (Object.keys(FIELD_NAMES) as (keyof TextureSettings)[]).every((k) => a[k] === b[k] || (k === 'forGame' && !gameApplies(a.alpha)));
+}
+
+const label = <T>(list: Choice<T>[], v: T) => list.find((c) => c.value === v)?.label ?? String(v);
+
+/** Resumen corto de unas opciones, p. ej. "2048×2048 · UASTC · calidad 80 · Premultiply alpha" */
+export function settingsLabel(s: CompleteSettings): string {
+  return `${s.maxWidth}×${s.maxHeight} · ${label(PIXEL_FORMATS, s.pixelFormat).replace('BASISU / ', '')} · calidad ${s.quality} · ${label(ALPHA_MODES, s.alpha)}${gameApplies(s.alpha) && s.forGame ? ' + Pixi' : ''}`;
 }
 
 export function isComplete(s: TextureSettings): s is CompleteSettings {

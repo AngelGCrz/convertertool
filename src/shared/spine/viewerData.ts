@@ -2,6 +2,7 @@
 import type { SpineData } from '@/shared/viewer/sources';
 import type { ViewerPage } from '@/shared/viewer/types';
 import { readSkeletonVersion, toSupportedVersion } from '@/shared/viewer/version';
+import type { SkeletonInfo } from './blend';
 import { skeletonEntry } from './skeleton';
 import type { SpineAnim } from './types';
 
@@ -11,6 +12,22 @@ export function spineProblem(anim: SpineAnim): string | null {
   const missing = anim.pages.find((p) => !p.file);
   if (missing) return `Falta la imagen ${missing.name}`;
   return null;
+}
+
+/** Modos de mezcla y capas de pantalla, o null si el esqueleto no se puede leer. Descarga Spine al usarse. */
+export async function spineInfo(anim: SpineAnim): Promise<SkeletonInfo | null> {
+  const entry = skeletonEntry(anim);
+  if (!entry) return null;
+  try {
+    const isJson = /\.json$/i.test(entry.path);
+    const skeleton = new Uint8Array(await entry.file.arrayBuffer());
+    const version = toSupportedVersion(readSkeletonVersion(skeleton, isJson));
+    if (!version) return null;
+    const { inspectSkeleton } = await import('@/shared/viewer/runtimes');
+    return inspectSkeleton(version, { atlasText: anim.text, skeleton, isJson });
+  } catch {
+    return null;
+  }
 }
 
 /** Lee el esqueleto, comprueba la versión de Spine y reúne las imágenes de las páginas. */

@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { withoutSystemFiles, type FileEntry } from '@/shared/files';
 import { errorMessage, fmtMB } from '@/shared/format';
 import { readImageSize } from '@/shared/image';
+import { memReport, texMem, type MemReport, type TexMem } from '@/shared/memory';
 import { basename, dirname, joinPath } from '@/shared/paths';
 import { isAtlasPath, parseAtlas } from '@/shared/spine/atlas';
 import { skeletonEntry } from '@/shared/spine/skeleton';
@@ -26,23 +27,23 @@ export interface ViewItem {
   detail: string;
   /** Motivo por el que no se puede abrir, o null */
   problem: string | null;
+  /** Memoria en GPU: total, por imagen y sugerencias */
+  mem: MemReport;
   open(): Promise<ViewerInput>;
 }
 
 const ext = (path: string) => path.slice(path.lastIndexOf('.') + 1).toUpperCase();
 const page = (e: FileEntry): ViewerPage => ({ kind: /\.ktx2$/i.test(e.path) ? 'ktx2' : 'image', data: e.file });
-/** Memoria en GPU: KTX2 se transcodifica a 1 byte/píxel (BC7/ASTC), el resto va en RGBA8 */
-const gpuBytes = (w: number, h: number, isKtx2: boolean) => (isKtx2 ? w * h : w * h * 4);
 
 async function spineItem(anim: SpineAnim): Promise<ViewItem> {
-  let mem = 0;
+  const textures: TexMem[] = [];
   for (const p of anim.pages) {
     if (!p.file) continue;
     try {
       const s = await readImageSize(p.file, p.ext === 'ktx2');
       p.w = s.w;
       p.h = s.h;
-      mem += gpuBytes(s.w, s.h, p.ext === 'ktx2');
+      textures.push(texMem(p.name, s.w, s.h, p.ext === 'ktx2'));
     } catch {
       /* se avisa al abrir */
     }
@@ -52,17 +53,19 @@ async function spineItem(anim: SpineAnim): Promise<ViewItem> {
   if (entry) version = readSkeletonVersion(new Uint8Array(await entry.file.arrayBuffer()), /\.json$/i.test(entry.path)) ?? '';
   const formats = [...new Set(anim.pages.map((p) => p.ext.toUpperCase()))].join(' + ');
   const n = anim.pages.length;
+  const mem = memReport(textures, 'spine');
   return {
     id: `spine:${anim.atlasPath}`,
     kind: 'spine',
     name: anim.name,
     path: anim.atlasPath,
     badge: version ? `Spine ${version.split('.').slice(0, 2).join('.')}` : 'Spine',
-    detail: `${n} ${n === 1 ? 'imagen' : 'imágenes'} ${formats} · ${fmtMB(mem)} en GPU`,
+    detail: `${n} ${n === 1 ? 'imagen' : 'imágenes'} ${formats}`,
     problem: spineProblem(anim),
+    mem,
     async open() {
       const data = await spineViewerData(anim);
-      return { title: anim.name, meta: `Spine ${data.version}`, sides: [spineSide(formats, `${fmtMB(mem)} en GPU`, data)] };
+      return { title: anim.name, meta: `Spine ${data.version}`, sides: [spineSide(formats, `${fmtMB(mem.bytes)} en GPU`, data)] };
     },
   };
 }
@@ -94,13 +97,13 @@ async function sheetItem(parts: SheetFile[], byPath: Map<string, FileEntry>, use
   for (const i of images) if (i.entry) used.add(i.entry.path);
   const missing = images.find((i) => !i.entry);
 
-  let mem = 0;
+  const textures: TexMem[] = [];
   for (const i of images) {
     if (!i.entry) continue;
     const isKtx2 = /\.ktx2$/i.test(i.entry.path);
     try {
       const s = await readImageSize(i.entry.file, isKtx2);
-      mem += gpuBytes(s.w, s.h, isKtx2);
+      textures.push(texMem(basename(i.entry.path), s.w, s.h, isKtx2));
     } catch {
       /* se avisa al abrir */
     }
@@ -110,20 +113,22 @@ async function sheetItem(parts: SheetFile[], byPath: Map<string, FileEntry>, use
   const formats = [...new Set(images.map((i) => ext(i.entry?.path ?? i.name)))].join(' + ');
   const n = animations.length;
   const imgs = `${parts.length} ${parts.length === 1 ? 'imagen' : 'imágenes'} ${formats}`;
+  const mem = memReport(textures, 'sheet');
   return {
     id: `sheet:${first.path}`,
     kind: 'sheet',
     name,
     path: parts.map((p) => p.path).join(' + '),
     badge: 'Spritesheet',
-    detail: `${n} ${n === 1 ? 'animación' : 'animaciones'} · ${frames} fotogramas · ${imgs} · ${fmtMB(mem)} en GPU`,
+    detail: `${n} ${n === 1 ? 'animación' : 'animaciones'} · ${frames} fotogramas · ${imgs}`,
     problem: missing ? `Falta la imagen ${missing.name}` : null,
+    mem,
     async open() {
       const sheetParts = parts.map((p, i) => ({ data: p.data, image: page(images[i]!.entry!) }));
       return {
         title: name,
         meta: `Spritesheet · ${n} ${n === 1 ? 'animación' : 'animaciones'}`,
-        sides: [spritesheetSide(formats, `${fmtMB(mem)} en GPU`, sheetParts, animations)],
+        sides: [spritesheetSide(formats, `${fmtMB(mem.bytes)} en GPU`, sheetParts, animations)],
       };
     },
   };
@@ -131,20 +136,24 @@ async function sheetItem(parts: SheetFile[], byPath: Map<string, FileEntry>, use
 
 async function framesItem(id: string, name: string, path: string, frames: FileEntry[], kind: 'sequence' | 'image'): Promise<ViewItem> {
   const first = frames[0]!;
-  const isKtx2 = /\.ktx2$/i.test(first.path);
-  let size = '';
-  let mem = 0;
   let problem: string | null = null;
-  try {
-    const s = await readImageSize(first.file, isKtx2);
-    size = `${s.w}×${s.h}`;
-    mem = gpuBytes(s.w, s.h, isKtx2) * frames.length;
-  } catch {
-    problem = 'No se puede leer la imagen';
+  // Cada fotograma por separado: en una secuencia no tienen por qué medir lo mismo
+  const textures: TexMem[] = [];
+  for (const f of frames) {
+    try {
+      const isKtx2 = /\.ktx2$/i.test(f.path);
+      const s = await readImageSize(f.file, isKtx2);
+      textures.push(texMem(basename(f.path), s.w, s.h, isKtx2));
+    } catch {
+      problem = frames.length === 1 ? 'No se puede leer la imagen' : `No se puede leer ${basename(f.path)}`;
+    }
   }
+  const sizes = [...new Set(textures.map((t) => `${t.w}×${t.h}`))];
+  const size = sizes.length > 1 ? 'medidas distintas' : (sizes[0] ?? '');
   const format = ext(first.path);
   const n = frames.length;
-  const detail = kind === 'sequence' ? `${n} fotogramas · ${size} · ${format} · ${fmtMB(mem)} en GPU` : `${size} · ${format} · ${fmtMB(mem)} en GPU`;
+  const mem = memReport(textures, kind);
+  const detail = kind === 'sequence' ? `${n} fotogramas · ${size} · ${format}` : `${size} · ${format}`;
   return {
     id,
     kind,
@@ -153,11 +162,12 @@ async function framesItem(id: string, name: string, path: string, frames: FileEn
     badge: kind === 'sequence' ? 'Secuencia' : 'Imagen',
     detail,
     problem,
+    mem,
     async open() {
       return {
         title: name,
         meta: kind === 'sequence' ? `${n} fotogramas · ${size}` : `${format} · ${size}`,
-        sides: [framesSide(format, `${fmtMB(mem)} en GPU`, name, frames.map(page))],
+        sides: [framesSide(format, `${fmtMB(mem.bytes)} en GPU`, name, frames.map(page))],
       };
     },
   };

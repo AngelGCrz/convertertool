@@ -1,4 +1,5 @@
 import type { FileEntry } from '@/shared/files';
+import type { SkeletonInfo } from './blend';
 
 export interface Size {
   w: number;
@@ -42,5 +43,7 @@ export interface SpineAnim {
   pma: boolean;
   pages: AtlasPage[];
   extras: FileEntry[];
+  /** Modos de mezcla y capas de pantalla del esqueleto (se lee al cargar; null si no se pudo) */
+  info?: SkeletonInfo | null;
 }
 

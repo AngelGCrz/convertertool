@@ -7,20 +7,21 @@ import { decodeRGBA, probeImage } from '@/shared/image';
 import { joinPath } from '@/shared/paths';
 import { makeZip, type ZipFile } from '@/shared/zip';
 import { isAtlasPath, parseAtlas } from '@/shared/spine/atlas';
+import { spineInfo } from '@/shared/spine/viewerData';
 import { getEncoderPool, type EncodeJob } from './encoder/pool';
 import { outputAtlas, preparePixels } from './prepare';
-import { emptySettings, isComplete, missingSettings, encodeParams, type CompleteSettings, type TextureSettings } from './settings';
+import { defaultSettings, gameApplies, isComplete, sameSettings, missingSettings, encodeParams, type CompleteSettings, type TextureSettings } from './settings';
 import { applyMaxSize, summarize } from './stats';
 import type { AtlasPage, SpineAnim } from './types';
 
 export function useSpineKtx2() {
   const anims = ref<SpineAnim[]>([]);
   const rootName = ref('spine');
-  /** Opciones de Texture: empiezan sin elegir */
-  const settings = ref<TextureSettings>(emptySettings());
+  /** Opciones de Texture: empiezan con los valores recomendados */
+  const settings = ref<TextureSettings>(defaultSettings());
   const missing = computed(() => missingSettings(settings.value));
-  /** Opciones con las que se convirtió lo que ya está convertido */
-  let usedSettings: CompleteSettings | null = null;
+  /** Opciones con las que se convirtió cada animación (por .atlas): cada una se queda con las suyas */
+  const usedBy = reactive(new Map<string, CompleteSettings>());
   const loaded = ref(false);
   const busy = ref(false);
   const error = ref('');
@@ -32,29 +33,34 @@ export function useSpineKtx2() {
 
   const summary = computed(() => summarize(anims.value));
 
-  // Si cambian las opciones, lo convertido deja de valer: vuelve a "Lista" para convertirlo de nuevo
-  watch(
-    settings,
-    (s) => {
-      let changed = false;
-      for (const anim of anims.value) {
-        for (const p of anim.pages) {
-          if (p.status !== 'converted') continue;
-          p.status = 'ready';
-          p.out = null;
-          p.note = '';
-          changed = true;
-        }
-      }
-      if (changed) {
-        zip = null;
-        result.value = null;
-        downloadNote.value = '';
-        usedSettings = null;
-      }
-      applyMaxSize(anims.value, s.maxWidth, s.maxHeight);
-    },
+  /** Opciones con que se convirtió la animación (null si aún no tiene nada convertido) */
+  const usedSettings = (anim: SpineAnim): CompleteSettings | null =>
+    anim.pages.some((p) => p.status === 'converted') ? (usedBy.get(anim.atlasPath) ?? null) : null;
+
+  /** Convertida con opciones distintas de las elegidas ahora (Convertir todas la vuelve a convertir) */
+  const isStale = (anim: SpineAnim): boolean => {
+    const used = usedSettings(anim);
+    return !!used && isComplete(settings.value) && !sameSettings(used, settings.value);
+  };
+
+  /** Imágenes que convierte "Convertir todas": las pendientes y las convertidas con otras opciones */
+  const toConvertAll = computed(() =>
+    anims.value.reduce((n, a) => n + a.pages.filter((p) => p.status === 'ready' || (p.status === 'converted' && isStale(a))).length, 0),
   );
+
+  // Cambiar las opciones solo afecta a lo que falta por convertir: lo ya convertido se queda con las suyas
+  watch(settings, (s) => applyMaxSize(anims.value, s.maxWidth, s.maxHeight));
+
+  /** Devuelve a "Lista" lo convertido de una animación, para convertirla otra vez con las opciones actuales */
+  function unconvert(anim: SpineAnim) {
+    for (const p of anim.pages) {
+      if (p.status !== 'converted') continue;
+      p.status = 'ready';
+      p.out = null;
+      p.note = '';
+    }
+    usedBy.delete(anim.atlasPath);
+  }
 
   async function load(rawEntries: FileEntry[]) {
     if (busy.value) return;
@@ -84,6 +90,7 @@ export function useSpineKtx2() {
     }
 
     applyMaxSize(parsed, settings.value.maxWidth, settings.value.maxHeight);
+    usedBy.clear();
     anims.value = parsed;
     rootName.value = rootFolderName(entries, 'spine');
     zip = null;
@@ -91,6 +98,13 @@ export function useSpineKtx2() {
     downloadNote.value = '';
     progress.visible = false;
     loaded.value = true;
+
+    // Modos de mezcla de cada animación, sin esperar: aparecen en su tarjeta cuando estén
+    for (const anim of anims.value) {
+      void spineInfo(anim).then((info) => {
+        anim.info = info;
+      });
+    }
   }
 
   async function convertPage(
@@ -100,7 +114,8 @@ export function useSpineKtx2() {
     encode: (job: EncodeJob) => Promise<Uint8Array<ArrayBuffer>>,
   ): Promise<{ out: Uint8Array<ArrayBuffer>; note: string }> {
     if (!p.file || !p.target) throw new Error('Página sin imagen o sin tamaño final');
-    const { w, h, px, note } = preparePixels(await decodeRGBA(p.file), anim.pma, p.target, opts.alpha);
+    const regions = anim.info?.regions.filter((r) => r.page === p.name) ?? [];
+    const { w, h, px, note } = preparePixels(await decodeRGBA(p.file), anim.pma, p.target, opts.alpha, opts.forGame, regions);
     const copy = px.byteOffset === 0 && px.byteLength === px.buffer.byteLength ? px : px.slice();
     const out = await encode({ rgba: copy.buffer as ArrayBuffer, width: w, height: h, params: encodeParams(opts.pixelFormat, opts.quality) });
     return { out, note };
@@ -115,15 +130,24 @@ export function useSpineKtx2() {
       return;
     }
     const opts: CompleteSettings = { ...current };
-    usedSettings = opts;
+    // Convertir todas aplica las opciones actuales a todas; una sola animación, solo a ella
+    const targets = only ? [only] : anims.value;
+    for (const anim of targets) if (isStale(anim)) unconvert(anim);
+    applyMaxSize(targets, opts.maxWidth, opts.maxHeight);
+    for (const anim of targets) if (anim.pages.some((p) => p.status === 'ready')) usedBy.set(anim.atlasPath, opts);
     busy.value = true;
     error.value = '';
     result.value = null;
     zip = null;
     downloadNote.value = '';
 
+    // Optimizar para Pixi necesita saber qué slots usan cada imagen: si el esqueleto aún no se ha leído, se lee ahora
+    if (opts.forGame && gameApplies(opts.alpha)) {
+      progress.text = 'Leyendo los modos de mezcla…';
+      await Promise.all(targets.filter((a) => a.info === undefined).map(async (a) => (a.info = await spineInfo(a))));
+    }
     const jobs: { anim: SpineAnim; p: AtlasPage }[] = [];
-    for (const anim of only ? [only] : anims.value) for (const p of anim.pages) if (p.status === 'ready') jobs.push({ anim, p });
+    for (const anim of targets) for (const p of anim.pages) if (p.status === 'ready') jobs.push({ anim, p });
     Object.assign(progress, { visible: true, text: 'Cargando el codificador…', done: 0, total: jobs.length });
 
     try {
@@ -195,8 +219,8 @@ export function useSpineKtx2() {
       files.push(f);
     };
     const enc = new TextEncoder();
-    const alpha = usedSettings?.alpha;
     for (const anim of anims.value) {
+      const alpha = usedSettings(anim)?.alpha;
       const atlas = alpha ? outputAtlas(anim, alpha, true) : anim.text;
       push({ path: anim.atlasPath, data: enc.encode(atlas) });
       for (const p of anim.pages) {
@@ -222,6 +246,7 @@ export function useSpineKtx2() {
   function reset() {
     if (busy.value) return;
     anims.value = [];
+    usedBy.clear();
     zip = null;
     result.value = null;
     error.value = '';
@@ -230,8 +255,8 @@ export function useSpineKtx2() {
     loaded.value = false;
   }
 
-  /** Transparency handling con que se convirtió (para que el visor use el mismo .atlas) */
-  const convertedAlpha = () => usedSettings?.alpha ?? null;
+  /** Transparency handling con que se convirtió la animación (para que el visor use el mismo .atlas) */
+  const convertedAlpha = (anim: SpineAnim) => usedSettings(anim)?.alpha ?? null;
 
-  return { anims, settings, missing, convertedAlpha, loaded, busy, error, progress, result, downloadNote, summary, load, convert, convertAll: () => convert(), download, reset };
+  return { anims, rootName, settings, missing, usedSettings, isStale, toConvertAll, convertedAlpha, loaded, busy, error, progress, result, downloadNote, summary, load, convert, convertAll: () => convert(), download, reset };
 }

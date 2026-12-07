@@ -10,6 +10,8 @@ function syncTheme() {
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
 }
 syncTheme();
+// VS Code pone un margen a los lados del webview; el visor ocupa todo el panel
+document.body.style.padding = '0';
 new MutationObserver(syncTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 createApp(VsCodeApp).mount('#app');

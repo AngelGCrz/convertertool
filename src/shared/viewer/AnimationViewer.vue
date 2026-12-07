@@ -1,16 +1,18 @@
 <script setup lang="ts">
 // Visor de animaciones: Spine, secuencias de fotogramas o imágenes. Con dos versiones (p. ej. original y
 // KTX2) las muestra sincronizadas: lado a lado o superpuestas con una cortina que se arrastra.
-import { Application, Container, Graphics } from 'pixi.js';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
+// Con `embedded` va dentro de la página (sin capa encima ni botón Cerrar); si no, se abre como ventana.
+import { Application, Container, Graphics, Texture, TilingSprite } from 'pixi.js';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { errorMessage } from '@/shared/format';
+import { blendSummary, layersNote } from '@/shared/spine/blend';
 // Registra en pixi los renderizadores de Spine 4.2/4.3 antes de crear el Application
 // (pixi los toma al iniciarse; si llegan después, los Spine no se pueden dibujar)
 import './runtimes';
 import { TextureCache } from './textures';
 import type { ViewerHandle, ViewerInput } from './types';
 
-const props = defineProps<{ input: ViewerInput }>();
+const props = withDefaults(defineProps<{ input: ViewerInput; embedded?: boolean; showTitle?: boolean }>(), { embedded: false, showTitle: true });
 const emit = defineEmits<{ close: [] }>();
 
 type Mode = 'side' | 'curtain';
@@ -39,11 +41,16 @@ const state = reactive({
   panX: 0,
   panY: 0,
   curtain: 0.5,
+  hideLayers: false,
 });
 
 const comparing = computed(() => props.input.sides.length > 1);
 const animations = computed(() => handles.value[0]?.animations ?? []);
 const skins = computed(() => handles.value[0]?.skins ?? []);
+/** Solo Spine: modos de mezcla usados y capas de pantalla (p. ej. un negro que oscurece el juego) */
+const info = computed(() => handles.value[0]?.info ?? null);
+const blendText = computed(() => (info.value ? blendSummary(info.value) : ''));
+const layerText = computed(() => (info.value ? layersNote(info.value) : ''));
 /** Una imagen suelta: sin línea de tiempo ni FPS */
 const isStill = computed(() => handles.value[0]?.frame?.().count === 1);
 const hasFps = computed(() => !!handles.value[0]?.fps && !isStill.value);
@@ -53,7 +60,8 @@ const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 let app: Application | null = null;
 let disposed = false;
 const cache = new TextureCache();
-const panes: { pane: Container; world: Container; mask: Graphics }[] = [];
+const panes: { pane: Container; bg: TilingSprite; world: Container; mask: Graphics }[] = [];
+let bgTexture: Texture | null = null;
 const fitScale = ref(1);
 let fitCenter = { x: 0, y: 0 };
 
@@ -62,9 +70,11 @@ let fitCenter = { x: 0, y: 0 };
 // ---------------------------------------------------------------------------
 onMounted(async () => {
   document.addEventListener('keydown', onKey);
-  document.body.style.overflow = 'hidden';
-  // El foco va al visor (no al botón Cerrar): así la barra espaciadora pausa en vez de cerrar
-  dialog.value?.focus();
+  if (!props.embedded) {
+    document.body.style.overflow = 'hidden';
+    // El foco va al visor (no al botón Cerrar): así la barra espaciadora pausa en vez de cerrar
+    dialog.value?.focus();
+  }
   try {
     const el = host.value!;
     const a = new Application();
@@ -91,13 +101,16 @@ onMounted(async () => {
     }
     for (const h of created) {
       const pane = new Container();
+      // Fondo opaco dibujado por pixi, debajo de la animación: el juego siempre pinta sobre píxeles
+      // opacos, y sobre un canvas transparente los slots additive/multiply dejan un recuadro negro.
+      const bg = new TilingSprite({ texture: backgroundTexture() });
       const world = new Container();
       const mask = new Graphics();
       world.addChild(h.view);
-      pane.addChild(world, mask);
+      pane.addChild(bg, world, mask);
       pane.mask = mask;
       app.stage.addChild(pane);
-      panes.push({ pane, world, mask });
+      panes.push({ pane, bg, world, mask });
     }
     handles.value = created;
 
@@ -128,13 +141,26 @@ onMounted(async () => {
   }
 });
 
+// Con KeepAlive la herramienta sigue montada al ir a otra: mientras no se ve, ni teclas ni dibujo
+onDeactivated(() => {
+  document.removeEventListener('keydown', onKey);
+  app?.ticker.stop();
+});
+onActivated(() => {
+  document.removeEventListener('keydown', onKey);
+  document.addEventListener('keydown', onKey);
+  app?.ticker.start();
+});
+
 onBeforeUnmount(() => {
   disposed = true;
   document.removeEventListener('keydown', onKey);
-  document.body.style.overflow = '';
+  if (!props.embedded) document.body.style.overflow = '';
   for (const h of handles.value) h.destroy();
   app?.destroy(true, { children: true });
   app = null;
+  bgTexture?.destroy(true);
+  bgTexture = null;
   void cache.destroy();
 });
 
@@ -156,6 +182,12 @@ watch(() => [state.animation, state.skin, state.loop], () => {
 });
 // Al cambiar de animación o skin se vuelve a encuadrar
 watch(() => [state.animation, state.skin], () => fit());
+
+watch(() => state.hideLayers, (hide) => {
+  const names = hide ? (info.value?.layers ?? []) : [];
+  for (const h of handles.value) h.setHiddenSlots?.(names);
+  fit();
+});
 
 watch(() => state.fps, (fps) => {
   for (const h of handles.value) h.fps?.set(fps);
@@ -194,8 +226,13 @@ function layout() {
   if (!app) return;
   const rects = paneRects();
   const W = app.screen.width;
-  panes.forEach(({ world, mask }, i) => {
+  panes.forEach(({ bg, world, mask }, i) => {
     const r = rects[i]!;
+    bg.position.set(r.x, r.y);
+    bg.width = r.w;
+    bg.height = r.h;
+    // El dibujo de cuadros empieza en la esquina del escenario, no en la de cada mitad
+    bg.tilePosition.set(-r.x, -r.y);
     world.scale.set(fitScale.value * state.zoom);
     world.position.set(r.x + r.w / 2 + state.panX - fitCenter.x * fitScale.value * state.zoom, r.y + r.h / 2 + state.panY - fitCenter.y * fitScale.value * state.zoom);
     mask.clear();
@@ -236,6 +273,41 @@ function actualSize() {
   setZoom(1);
 }
 
+// ---------------------------------------------------------------------------
+// Fondo (cuadros, oscuro o claro), con los mismos colores que el CSS del escenario
+// ---------------------------------------------------------------------------
+function backgroundTexture(): Texture {
+  if (bgTexture) return bgTexture;
+  const css = host.value ? getComputedStyle(host.value) : null;
+  const a = css?.getPropertyValue('--checker-a').trim() || '#e6e8ef';
+  const b = css?.getPropertyValue('--checker-b').trim() || '#f7f8fb';
+  const c = document.createElement('canvas');
+  c.width = c.height = 20;
+  const g = c.getContext('2d')!;
+  if (state.background === 'checker') {
+    g.fillStyle = b;
+    g.fillRect(0, 0, 20, 20);
+    // Igual que repeating-conic-gradient del CSS: el primer cuarto (color a) es el de arriba a la derecha
+    g.fillStyle = a;
+    g.fillRect(10, 0, 10, 10);
+    g.fillRect(0, 10, 10, 10);
+  } else {
+    g.fillStyle = state.background === 'dark' ? '#16181f' : '#f5f5f5';
+    g.fillRect(0, 0, 20, 20);
+  }
+  bgTexture = Texture.from(c);
+  bgTexture.source.scaleMode = 'nearest';
+  return bgTexture;
+}
+
+watch(() => state.background, () => {
+  const old = bgTexture;
+  bgTexture = null;
+  const tex = backgroundTexture();
+  for (const p of panes) p.bg.texture = tex;
+  old?.destroy(true);
+});
+
 watch(() => state.mode, async () => {
   await nextTick();
   fit();
@@ -270,7 +342,9 @@ function onWheel(e: WheelEvent) {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close');
+  if (e.key === 'Escape') {
+    if (!props.embedded) emit('close');
+  }
   // Sobre un botón, desplegable o casilla, la barra espaciadora hace lo suyo
   else if (e.key === ' ' && !['SELECT', 'BUTTON', 'INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
     e.preventDefault();
@@ -283,15 +357,26 @@ const zoomLabel = computed(() => `${Math.round(fitScale.value * state.zoom * 100
 </script>
 
 <template>
-  <div class="overlay" role="dialog" aria-modal="true" :aria-label="`Visor: ${input.title}`">
+  <div
+    :class="embedded ? 'inline' : 'overlay'"
+    :role="embedded ? 'region' : 'dialog'"
+    :aria-modal="embedded ? undefined : 'true'"
+    :aria-label="`Visor: ${input.title}`"
+  >
     <div ref="dialog" class="viewer" tabindex="-1">
-      <header class="top">
+      <header v-if="showTitle || !embedded" class="top">
         <div class="title">
           <h2>{{ input.title }}</h2>
           <span v-if="input.meta" class="meta">{{ input.meta }}</span>
+          <span v-if="blendText" class="meta" title="Modos de mezcla de los slots (cuántos slots usan cada uno)">Mezcla: {{ blendText }}</span>
         </div>
-        <button class="btn" type="button" @click="emit('close')">Cerrar</button>
+        <button v-if="!embedded" class="btn" type="button" @click="emit('close')">Cerrar</button>
       </header>
+
+      <div v-if="layerText && !loading && !error" class="layers">
+        <span>{{ layerText }}</span>
+        <label class="field check"><input v-model="state.hideLayers" type="checkbox"> <span>Ocultar</span></label>
+      </div>
 
       <div
         ref="host"
@@ -384,7 +469,7 @@ const zoomLabel = computed(() => `${Math.round(fitScale.value * state.zoom * 100
             <button class="btn small" type="button" @click="actualSize">1:1</button>
           </div>
         </div>
-        <p class="hint">Arrastra para mover · rueda para acercar<template v-if="!isStill"> · espacio para pausar</template> · Esc para cerrar</p>
+        <p class="hint">Arrastra para mover · rueda para acercar<template v-if="!isStill"> · espacio para pausar</template><template v-if="!embedded"> · Esc para cerrar</template></p>
       </div>
     </div>
   </div>
@@ -392,12 +477,19 @@ const zoomLabel = computed(() => `${Math.round(fitScale.value * state.zoom * 100
 
 <style scoped>
 .overlay { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / .55); display: flex; padding: 16px; }
+.inline { flex: 1; min-height: 0; display: flex; }
+.inline .viewer { border: 0; border-radius: 0; background: var(--bg); }
+.inline .top { padding: 8px 14px; background: var(--surface); }
+.inline .controls { background: var(--surface); }
+.inline .stage { min-height: 320px; }
 .viewer:focus { outline: none; }
 .viewer { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
 .title h2 { margin: 0; font-family: var(--font-display); font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meta { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.meta { font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.layers { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 14px; font-size: 13px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.layers .field > span { color: var(--fg); }
 
 .stage { position: relative; flex: 1; min-height: 240px; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
 .stage:active { cursor: grabbing; }
@@ -450,6 +542,7 @@ const zoomLabel = computed(() => `${Math.round(fitScale.value * state.zoom * 100
 
 @media (max-width: 640px) {
   .overlay { padding: 0; }
+  .inline .stage { min-height: 300px; height: 55vh; flex: none; }
   .viewer { border-radius: 0; border: 0; }
   .label-1 { left: auto; right: 10px; text-align: right; }
 }

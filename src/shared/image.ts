@@ -233,8 +233,31 @@ export async function readImageSize(file: Blob, isKtx2: boolean): Promise<{ w: n
     const v = new DataView(await file.slice(0, 28).arrayBuffer());
     return { w: v.getUint32(20, true), h: v.getUint32(24, true) };
   }
+  // PNG y WebP llevan las medidas en la cabecera: no hace falta decodificar la imagen entera
+  const fast = imageSizeFromHeader(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
+  if (fast) return fast;
   const bmp = await createImageBitmap(file);
   const size = { w: bmp.width, h: bmp.height };
   bmp.close();
   return size;
+}
+
+/** Medidas de un PNG o WebP a partir de sus primeros 30 bytes; null si no se reconoce. */
+export function imageSizeFromHeader(b: Uint8Array): { w: number; h: number } | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const ascii = (at: number, s: string) => [...s].every((c, i) => b[at + i] === c.charCodeAt(0));
+  let size: { w: number; h: number } | null = null;
+  if (b.length >= 24 && b[0] === 0x89 && ascii(1, 'PNG') && ascii(12, 'IHDR')) {
+    size = { w: v.getUint32(16), h: v.getUint32(20) };
+  } else if (b.length >= 30 && ascii(0, 'RIFF') && ascii(8, 'WEBP')) {
+    if (ascii(12, 'VP8 ')) size = { w: v.getUint16(26, true) & 0x3fff, h: v.getUint16(28, true) & 0x3fff };
+    else if (ascii(12, 'VP8L') && b[20] === 0x2f) {
+      const bits = v.getUint32(21, true);
+      size = { w: (bits & 0x3fff) + 1, h: ((bits >>> 14) & 0x3fff) + 1 };
+    } else if (ascii(12, 'VP8X')) {
+      const u24 = (at: number) => b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16);
+      size = { w: u24(24) + 1, h: u24(27) + 1 };
+    }
+  }
+  return size && size.w > 0 && size.h > 0 ? size : null;
 }

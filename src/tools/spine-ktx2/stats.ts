@@ -1,3 +1,4 @@
+import { MEM_LIMIT } from '@/shared/memory';
 import { targetSize } from './sizing';
 import type { AtlasPage, SpineAnim } from './types';
 
@@ -25,6 +26,8 @@ export interface Summary {
   memBefore: number;
   /** Bytes en GPU tras convertir (UASTC y ETC1S = 1 byte/píxel una vez transcodificado; lo que no se convierte sigue en RGBA8). Sin Max size, sin reducir. */
   memAfter: number;
+  /** Bytes en GPU tal como está ahora: lo convertido cuenta como KTX2 y el resto como RGBA8 */
+  memNow: number;
   toConvert: number;
   converted: number;
   kept: number;
@@ -33,8 +36,8 @@ export interface Summary {
 
 const uastcBytes = (p: AtlasPage) => (p.target ? p.target.w * p.target.h : p.w * p.h);
 
-/** Memoria en GPU (RGBA8) a partir de la cual una animación debe pasarse a KTX2 */
-export const MEM_LIMIT = 15 * 1024 * 1024;
+/** Memoria en GPU (RGBA8) a partir de la cual una animación debe pasarse a KTX2 (el mismo que usa el Visualizador) */
+export { MEM_LIMIT };
 
 /**
  * Estado de memoria de una animación que supera MEM_LIMIT:
@@ -86,10 +89,12 @@ export function memWarning(anim: SpineAnim): MemWarning | null {
 }
 
 export function summarize(anims: SpineAnim[]): Summary {
-  const s: Summary = { memBefore: 0, memAfter: 0, toConvert: 0, converted: 0, kept: 0, problems: 0 };
+  const s: Summary = { memBefore: 0, memAfter: 0, memNow: 0, toConvert: 0, converted: 0, kept: 0, problems: 0 };
   for (const anim of anims) {
     for (const p of anim.pages) {
       if (p.w) s.memBefore += p.w * p.h * 4;
+      if (p.status === 'converted') s.memNow += uastcBytes(p);
+      else if (p.w) s.memNow += p.w * p.h * 4;
       switch (p.status) {
         case 'converted':
           s.converted++;

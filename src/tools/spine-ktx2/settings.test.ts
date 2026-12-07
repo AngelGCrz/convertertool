@@ -8,7 +8,7 @@ describe('opciones de Texture', () => {
     expect(missingSettings(s)).toEqual(['Max size (ancho)', 'Max size (alto)', 'Texture format', 'Pixel format', 'Basis quality', 'Transparency handling']);
   });
   it('quality 0 cuenta como elegida', () => {
-    expect(isComplete({ maxWidth: 2048, maxHeight: 2048, textureFormat: 'ktx2', pixelFormat: 'basisu-uastc', quality: 0, alpha: 'premultiply' })).toBe(true);
+    expect(isComplete({ maxWidth: 2048, maxHeight: 2048, textureFormat: 'ktx2', pixelFormat: 'basisu-uastc', quality: 0, alpha: 'premultiply', forGame: true })).toBe(true);
   });
 });
 

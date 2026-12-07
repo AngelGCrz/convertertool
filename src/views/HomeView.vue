@@ -22,7 +22,7 @@ import { tools } from '@/tools';
 </template>
 
 <style scoped>
-.home { display: flex; flex-direction: column; gap: 24px; }
+.home { display: flex; flex-direction: column; gap: 24px; max-width: 920px; margin: 0 auto; padding: 32px 16px 64px; }
 .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .card { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; color: inherit; text-decoration: none; height: 100%; }
 .card:hover { border-color: var(--accent); }

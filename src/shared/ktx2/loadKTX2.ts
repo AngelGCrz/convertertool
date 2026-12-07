@@ -1,5 +1,6 @@
-// Carga un .ktx2 como textura de pixi.js, igual que el juego: `pixi.js/ktx2` + el arreglo que respeta "pma: true"
-// del .atlas (envoltorio de loadKTX2 que pone alphaMode 'premultiplied-alpha' cuando spine-pixi lo pide).
+// Carga un .ktx2 como textura de pixi.js, igual que los juegos: `pixi.js/ktx2` sin arreglos. pixi marca todo KTX2
+// como 'no-premultiply-alpha' e ignora el "pma: true" del .atlas, así que el visor hace lo mismo: lo que se ve aquí
+// es lo que se verá en el juego (también los cortes si las páginas vienen premultiplicadas).
 import { CompressedSource, getSupportedTextureFormats, Texture, type TEXTURE_FORMATS } from 'pixi.js';
 import wasmUrl from '@/vendor/libktx/libktx.wasm?url';
 import KtxWorker from './ktx.worker?worker';
@@ -45,8 +46,8 @@ function getWorker(): Promise<Worker> {
   return workerPromise;
 }
 
-/** @param pma la página viene premultiplicada ("pma: true" en el .atlas de Spine) */
-export async function loadKTX2Texture(bytes: Uint8Array, pma = false): Promise<Texture> {
+/** Textura con alfa sin premultiplicar, como la deja pixi.js/ktx2 en el juego */
+export async function loadKTX2Texture(bytes: Uint8Array): Promise<Texture> {
   const worker = await getWorker();
   const id = nextId++;
   const copy = bytes.slice().buffer;
@@ -58,8 +59,8 @@ export async function loadKTX2Texture(bytes: Uint8Array, pma = false): Promise<T
   const source = new CompressedSource({
     ...options,
     format: options.format as TEXTURE_FORMATS,
-    // pixi.js/ktx2 siempre pone 'no-premultiply-alpha'; el arreglo del juego lo cambia si el .atlas dice pma
-    alphaMode: pma ? 'premultiplied-alpha' : 'no-premultiply-alpha',
+    // Como pixi.js/ktx2: siempre 'no-premultiply-alpha', diga lo que diga el .atlas
+    alphaMode: 'no-premultiply-alpha',
   });
   return new Texture({ source });
 }

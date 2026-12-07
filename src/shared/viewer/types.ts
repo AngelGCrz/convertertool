@@ -1,4 +1,5 @@
 import type { Container } from 'pixi.js';
+import type { SkeletonInfo } from '@/shared/spine/blend';
 import type { TextureCache } from './textures';
 
 /** Una imagen: normal (PNG/WebP) o KTX2. */
@@ -21,6 +22,10 @@ export interface ViewerHandle {
   readonly view: Container;
   readonly animations: string[];
   readonly skins: string[];
+  /** Solo en Spine: modos de mezcla y capas de pantalla */
+  readonly info?: SkeletonInfo;
+  /** Solo en Spine: slots que no se dibujan (tampoco cuentan para encuadrar) */
+  setHiddenSlots?(names: string[]): void;
   setAnimation(name: string, loop: boolean): void;
   setSkin(name: string): void;
   /** Avanza `dt` segundos */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { memWarning, sortByMemory } from './stats';
+import { memWarning, sortByMemory, summarize } from './stats';
 import type { AtlasPage, PageStatus, SpineAnim } from './types';
 
 const page = (w: number, h: number, status: PageStatus, target: AtlasPage['target'] = null): AtlasPage => ({
@@ -49,5 +49,16 @@ describe('sortByMemory', () => {
 
   it('con onlyOver, solo las que superan 15 MB', () => {
     expect(sortByMemory([small, big, other, huge], true).map((a) => a.name)).toEqual(['huge', 'big']);
+  });
+});
+
+describe('summarize: memoria ahora', () => {
+  it('cuenta lo convertido como KTX2 y lo pendiente como RGBA8', () => {
+    const a = anim([page(2048, 2048, 'converted', { w: 2048, h: 2048 })], 'a');
+    const b = anim([page(1024, 1024, 'ready', { w: 1024, h: 1024 })], 'b');
+    const s = summarize([a, b]);
+    expect(s.memNow).toBe(2048 * 2048 + 1024 * 1024 * 4);
+    expect(s.memBefore).toBe((2048 * 2048 + 1024 * 1024) * 4);
+    expect(s.memAfter).toBe(2048 * 2048 + 1024 * 1024);
   });
 });
